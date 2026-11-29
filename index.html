@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="nb">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#111111">
+  <title>MGØY – 2-er-trener</title>
+  <link rel="stylesheet" href="css/stil.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23ffd400'/><circle cx='16' cy='16' r='9' fill='none' stroke='%23111' stroke-width='3'/><path d='M16 3v8M16 21v8M3 16h8M21 16h8' stroke='%23111' stroke-width='3'/></svg>">
+</head>
+<body>
+  <header class="topp">
+    <div class="tittel">MGØY</div>
+    <nav class="faner" role="tablist">
+      <button class="fane" data-modus="terreng" role="tab">1 Terreng</button>
+      <button class="fane" data-modus="kalibrer" role="tab">2 Kalibrer</button>
+      <button class="fane" data-modus="øv" role="tab">3 Øv</button>
+    </nav>
+  </header>
+
+  <main class="hoved">
+    <div class="scene">
+      <canvas id="scene"></canvas>
+      <div id="hint" class="hint" hidden></div>
+    </div>
+
+    <aside class="panel">
+      <!-- 1 TERRENG -->
+      <section data-panel="terreng">
+        <h2>Velg terreng</h2>
+        <label class="knapp stor primær">
+          📷 Ta bilde
+          <input type="file" id="kamera" accept="image/*" capture="environment" hidden>
+        </label>
+        <label class="knapp stor">
+          🖼 Last opp bilde
+          <input type="file" id="opplasting" accept="image/*" hidden>
+        </label>
+        <button class="knapp stor" id="demo">⛰ Bruk demobilde</button>
+        <p class="info">Ta bildet stående, rett fram mot terrenget, med telefonen/nettbrettet holdt vannrett.
+          Midten av bildet blir klokka 12.</p>
+      </section>
+
+      <!-- 2 KALIBRER -->
+      <section data-panel="kalibrer">
+        <h2>Kalibrering</h2>
+        <div class="steg">
+          <button class="knapp" data-steg="horisont">① Horisont</button>
+          <button class="knapp" data-steg="ref">② Kjent avstand</button>
+          <button class="knapp" data-steg="kontroll">③ Kontroll</button>
+        </div>
+
+        <div data-stegpanel="horisont">
+          <p class="info">Dra i bildet til den gule linja ligger på horisonten
+            (der flatt terreng ville møtt himmelen).</p>
+          <div class="rad">
+            <button class="knapp" id="horisont-opp">▲ Opp</button>
+            <button class="knapp" id="horisont-ned">▼ Ned</button>
+          </div>
+          <button class="knapp primær" data-gå-steg="ref">Neste</button>
+        </div>
+
+        <div data-stegpanel="ref">
+          <p class="info">Trykk på et punkt på bakken med kjent avstand, og velg avstanden.</p>
+          <div class="rutenett" id="ref-hurtig"></div>
+          <div class="rad tall">
+            <button class="knapp" id="ref-minus">−</button>
+            <output id="ref-avstand">300 m</output>
+            <button class="knapp" id="ref-pluss">+</button>
+          </div>
+          <button class="knapp primær" data-gå-steg="kontroll">Neste</button>
+        </div>
+
+        <div data-stegpanel="kontroll">
+          <p class="info">Trykk i bildet for å se avstand og retning. En målskive (1×1,8 m) vises i riktig størrelse.</p>
+          <label class="glider">Kameraets synsfelt: <b id="fov-verdi">66°</b>
+            <input type="range" id="fov" min="20" max="100" step="1" value="66">
+          </label>
+          <label class="avkrysning"><input type="checkbox" id="vis-linjer" checked> Vis avstandslinjer og klokkeretninger</label>
+          <button class="knapp primær stor" data-modus-gå="øv">Ferdig – start øving</button>
+        </div>
+
+        <div id="kal-status" class="status"></div>
+      </section>
+
+      <!-- 3 ØV -->
+      <section data-panel="øv">
+        <h2>Målmelding</h2>
+        <div class="etikett">Retning (klokka)</div>
+        <div class="rutenett r7" id="mm-retning"></div>
+        <div class="etikett">Avstand</div>
+        <div class="rad tall">
+          <button class="knapp" id="mm-minus">−</button>
+          <output id="mm-avstand">300 m</output>
+          <button class="knapp" id="mm-pluss">+</button>
+        </div>
+        <div class="etikett">Hva</div>
+        <div class="rutenett r2" id="mm-hva"></div>
+        <button class="knapp primær stor" id="mm-send">Meld mål</button>
+
+        <h2>Korreksjon</h2>
+        <div class="kryss" id="korr"></div>
+
+        <h2>Fareord</h2>
+        <div class="rutenett r3" id="fare"></div>
+        <button class="knapp" id="stans">Stans</button>
+
+        <h2>Logg <button class="knapp liten" id="logg-eksport">Eksporter</button></h2>
+        <ol class="logg" id="logg"></ol>
+      </section>
+    </aside>
+  </main>
+
+  <script type="module" src="js/ui.js"></script>
+</body>
+</html>

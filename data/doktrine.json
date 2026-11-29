@@ -1,0 +1,49 @@
+{
+  "_merknad": "UTKAST. Ordlyd, rekkefølger og steg er plassholdere og må kvalitetssikres av instruktør mot gjeldende reglement før bruk i opplæring.",
+  "versjon": "0.1-utkast",
+
+  "kommandotyper": {
+    "målmelding": { "felt": ["retning", "avstand", "hva"], "beskrivelse": "Nr. 2 melder et mål til skytteren" },
+    "korreksjon": { "felt": ["retning"], "beskrivelse": "Nr. 2 korrigerer etter observert nedslag" },
+    "på":         { "felt": [], "beskrivelse": "Nedslag er i målet" },
+    "fare":       { "felt": ["ord"], "beskrivelse": "Fareord som krever umiddelbar reaksjon" },
+    "stans":      { "felt": [], "beskrivelse": "Avbryt ild" }
+  },
+
+  "målmelding": {
+    "rekkefølge": ["retning", "avstand", "hva"],
+    "måltyper": [
+      { "id": "infanteri", "tekst": "Infanteri" },
+      { "id": "gruppe", "tekst": "Gruppe" },
+      { "id": "kjøretøy", "tekst": "Kjøretøy" },
+      { "id": "våpen", "tekst": "Våpenstilling" }
+    ],
+    "retninger": [9, 10, 11, 12, 1, 2, 3],
+    "avstand": { "min": 50, "maks": 1200, "steg": 50, "standard": 300 }
+  },
+
+  "korreksjon": {
+    "retninger": [
+      { "id": "venstre", "tekst": "Venstre" },
+      { "id": "høyre", "tekst": "Høyre" },
+      { "id": "kortere", "tekst": "Kortere" },
+      { "id": "lenger", "tekst": "Lenger" }
+    ],
+    "steg_meter": { "side": 5, "dybde": 25 }
+  },
+
+  "fareord": [
+    { "id": "panser", "tekst": "Panser" },
+    { "id": "fly", "tekst": "Fly" },
+    { "id": "eget", "tekst": "Egne styrker" }
+  ],
+
+  "svarfraser": {
+    "målmelding": ["Sett!", "Mål sett."],
+    "målmelding_ikke_sett": ["Ser ikke målet!", "Gjenta!"],
+    "korreksjon": ["Korrigerer.", "Ok."],
+    "på": ["Skyter."],
+    "fare": ["Forstått!"],
+    "stans": ["Stanser."]
+  }
+}

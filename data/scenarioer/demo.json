@@ -1,0 +1,10 @@
+{
+  "id": "demo",
+  "navn": "Demo – ett mål ved låven",
+  "terreng": "demo",
+  "_merknad": "Plassholder. Formatet for hendelseskjeder fastsettes sammen med scenariomotoren.",
+  "hendelser": [
+    { "t": 0, "type": "vis_mål", "mål": { "hva": "infanteri", "avstand": 400, "sideavvik": 160 } },
+    { "t": 30, "type": "slutt" }
+  ]
+}
