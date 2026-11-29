@@ -23,6 +23,7 @@ body { display: flex; flex-direction: column; }
   background: #222; border: 2px solid #555; border-radius: 10px; }
 .fane[aria-selected="true"] { background: var(--primær); color: #000; border-color: var(--primær); }
 .fane:disabled { opacity: .4; }
+.fane.lyd { flex: 0 0 64px; font-size: 24px; }
 
 .hoved { flex: 1; display: flex; min-height: 0; }
 .scene { position: relative; flex: 1; min-width: 0; }

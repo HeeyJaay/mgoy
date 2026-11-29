@@ -45,6 +45,18 @@ export class Perspektiv {
     };
   }
 
+  /**
+   * Vilkårlig 3D-punkt -> bildepunkt. Koordinater i meter med origo på bakken rett under kameraet:
+   * x = sideavvik (+ høyre), y = høyde over bakken, z = avstand framover.
+   */
+  punkt(x, y, z) {
+    if (!this.kalibrert || z <= 0.02) return null;
+    return {
+      x: this.xC + this.f * x / z,
+      y: this.horisontY + this.f * (this.kamerahøyde - y) / z,
+    };
+  }
+
   /** Piksler per meter for et objekt på gitt avstand. */
   skala(avstand) { return this.f / avstand; }
 
@@ -121,7 +133,7 @@ export class Terreng {
 
   lastDemo() {
     const { bilde, kalibrering } = lagDemobilde();
-    this.sett(bilde, "demo-v2", kalibrering);
+    this.sett(bilde, "demo-v3", kalibrering);
   }
 }
 
@@ -137,8 +149,8 @@ function lagDemobilde() {
 
   const p = new Perspektiv(B, H);
   p.horisontY = H * 0.35;
-  p.fovGrader = 40;
-  // Demoen er tatt fra en stilling på en høyde (10 m over sletta) med litt zoom,
+  p.fovGrader = 66;
+  // Demoen er tatt fra en stilling på en høyde (10 m over sletta),
   // så dybden blir lesbar. k = f·h. Referansepunkt på 300 m.
   const k = p.f * 10;
   p.ref = { x: B / 2, y: p.horisontY + k / 300, avstand: 300 };

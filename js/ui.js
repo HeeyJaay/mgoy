@@ -3,6 +3,8 @@ import { Terreng, Perspektiv } from "./terreng.js";
 import { Kommandobuss } from "./kommandoer.js";
 import { Skytter } from "./skytter.js";
 import { loggLinje, eksporter, formaterTid } from "./aar.js";
+import { Lyd } from "./lyd.js";
+import { Vapen } from "./vapen.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -10,6 +12,8 @@ const $$ = (s) => [...document.querySelectorAll(s)];
 const doktrine = await (await fetch("data/doktrine.json")).json();
 const buss = new Kommandobuss(doktrine);
 const terreng = new Terreng();
+const lyd = new Lyd();
+const våpen = new Vapen({ perspektiv: () => terreng.perspektiv, lyd });
 
 const tilstand = {
   modus: "terreng",
@@ -52,6 +56,7 @@ const tilBildekoord = (ev) => {
 };
 
 function løkke() {
+  if (våpen.oppdater(performance.now())) skitten = true;
   if (tilstand.boble && performance.now() > tilstand.boble.til) { tilstand.boble = null; skitten = true; }
   if (skitten) { skitten = false; tegn(); }
   requestAnimationFrame(løkke);
@@ -79,9 +84,13 @@ function tegn() {
     if (p.ref) tegnRefpunkt(p);
     if (tilstand.kalSteg === "kontroll" && tilstand.testpunkt) tegnTestpunkt(p);
   }
+  if (tilstand.modus === "øv" && p.kalibrert) {
+    const v = { g, p, tilSkjerm, s: vis.s, nå: performance.now() };
+    våpen.tegnScene(v);
+    våpen.tegnVåpen(v);
+  }
   g.restore();
 
-  tegnSkytter();
   if (tilstand.boble) tegnBoble(tilstand.boble.tekst);
 }
 
@@ -163,25 +172,13 @@ function merkelapp(tekst, x, y, just = "left", str = 17) {
   g.fillStyle = "#fff"; g.fillText(tekst, x, y);
 }
 
-// Skytteren i forgrunnen, sett bakfra, ser mot klokka 12 (midt i bildet).
-function tegnSkytter() {
-  const cx = vis.b / 2, bunn = vis.h, s = Math.min(vis.b, vis.h) / 1000;
-  g.save(); g.translate(cx, bunn); g.scale(s, s);
-  g.fillStyle = "#26301e"; g.strokeStyle = "#000"; g.lineWidth = 2;
-  // skuldre/rygg
-  g.beginPath(); g.moveTo(-120, 0); g.quadraticCurveTo(-110, -70, -45, -85);
-  g.lineTo(45, -85); g.quadraticCurveTo(110, -70, 120, 0); g.closePath(); g.fill(); g.stroke();
-  // hjelm
-  g.fillStyle = "#3a4529";
-  g.beginPath(); g.ellipse(0, -110, 48, 40, 0, Math.PI, 0); g.lineTo(52, -100); g.lineTo(-52, -100); g.closePath(); g.fill(); g.stroke();
-  g.restore();
-}
-
+// Skytteren ligger til høyre for nr. 2, utenfor bildet – boblen vises i høyre kant.
 function tegnBoble(tekst) {
-  const s = Math.min(vis.b, vis.h) / 1000;
+  tekst = `Skytter: ${tekst}`;
   g.font = "700 20px system-ui"; g.textAlign = "center"; g.textBaseline = "middle";
   const b = g.measureText(tekst).width + 28, h = 40;
-  const x = vis.b / 2, y = vis.h - 175 * s - h / 2;
+  const høyreKant = Math.min(vis.b, vis.b - vis.ox) - 12;
+  const x = høyreKant - b / 2, y = Math.max(vis.oy, 0) + 34;
   g.fillStyle = "#fff"; g.strokeStyle = "#000"; g.lineWidth = 3;
   g.beginPath(); g.roundRect(x - b / 2, y - h / 2, b, h, 10); g.fill(); g.stroke();
   g.fillStyle = "#000"; g.fillText(tekst, x, y);
@@ -396,6 +393,7 @@ buss.på("*", (_k, post) => {
 });
 
 new Skytter(buss, doktrine, {
+  våpen,
   påSvar: (tekst) => {
     leggTilLogg(formaterTid(performance.now() - buss.start), `Skytter: ${tekst}`, "svar");
     tilstand.boble = { tekst, til: performance.now() + 2500 };
@@ -412,8 +410,18 @@ $("#logg-eksport").addEventListener("click", () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });
 
+// Lyd må startes av et trykk (nettleserkrav).
+document.addEventListener("pointerdown", () => lyd.init(), { capture: true });
+function oppdaterLydknapp() {
+  const b = $("#lyd");
+  b.textContent = lyd.på ? "🔊" : "🔇";
+  b.setAttribute("aria-label", lyd.på ? "Lyd på – trykk for å slå av" : "Lyd av – trykk for å slå på");
+}
+$("#lyd").addEventListener("click", () => { lyd.init(); lyd.settPå(!lyd.på); oppdaterLydknapp(); });
+oppdaterLydknapp();
+
 // Eksponer for feilsøking og en senere talemodul (som kaller buss.send(..., "tale")).
-window.mgoy = { buss, terreng, doktrine };
+window.mgoy = { buss, terreng, doktrine, våpen, lyd };
 
 settModus("terreng");
 oppdaterFaner();

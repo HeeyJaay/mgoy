@@ -23,8 +23,10 @@ og åpne http://localhost:8080.
 | `js/ui.js` | Inngangsmodul: faner, scenetegning, kalibrering, knappepanel |
 | `js/kommandoer.js` | **Kommandobuss** – all input som kommandoobjekter, med logg |
 | `js/terreng.js` | Bakgrunnsbilde, demobilde og perspektivmodell |
-| `js/skytter.js` | Simulert skytter (v1: svarer med fraser fra doktrinen) |
-| `js/ballistikk.js` | Nedslagsmodell (stub) |
+| `js/skytter.js` | Simulert skytter: svarer, legger våpenet og skyter salver på kommando |
+| `js/ballistikk.js` | Kulebane for 7,62 mm (luftmotstand + tyngde), elevasjonsløser |
+| `js/vapen.js` | Salver, sporlys (hvert 3. skudd), nedslag, rikosjetter, MG-pipe og munningsflamme |
+| `js/lyd.js` | Syntetisk skuddlyd med terrengekko (Web Audio, ingen lydfiler) |
 | `js/scenario.js` | Scenariomotor (stub) |
 | `js/aar.js` | Logg/AAR og eksport |
 | `data/doktrine.json` | Kommandoord, rekkefølger, korreksjonssteg, svarfraser (**utkast – må kvalitetssikres**) |
