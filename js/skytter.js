@@ -3,12 +3,17 @@
 //
 // Forløp (UTKAST – må avstemmes mot reglement/instruktør):
 //   målmelding  -> «Sett!», legger våpenet (med et realistisk avstandsestimatfeil) og skyter en innskytingssalve
-//   korreksjon  -> justerer siktepunktet med stegene i doktrinen og skyter en ny salve
-//   på          -> virkningsild: salver med jevne mellomrom til «stans» (maks 8)
+//   korreksjon  -> flytter siktepunktet 2–5 m (venstre/høyre, kort = lenger unna, lang = nærmere).
+//                  Snur korreksjonen på samme akse (høyre -> venstre, kort -> lang), sikter skytteren
+//                  midt mellom de to forrige siktepunktene (gaffel). Fortsetter den samme vei, flytter
+//                  han videre 2–5 m.
+//   på          -> virkningsild: ekstra lange byger med jevne mellomrom til «stans» (maks 8)
 //   stans/fare  -> stanser ilden
 import { gauss } from "./ballistikk.js";
 
 const MAKS_VIRKNINGSSALVER = 8;
+const INNSKYTING_SKUDD = [4, 6];
+const VIRKNING_SKUDD = [14, 22]; // «PÅ» gir ekstra lange byger
 
 export class Skytter {
   constructor(buss, doktrine, { påSvar, våpen } = {}) {
@@ -19,12 +24,12 @@ export class Skytter {
     this.sikte = null;      // {avstand (m), vinkel (rad, + = høyre)}
     this.tidtakere = new Set();
     this.virkningssalver = 0;
+    this.nullstillGaffel();
     buss.på("*", (k, post) => this.motta(k, post));
   }
 
   motta(k, post) {
     if (!post.gyldig) return;
-    const steg = this.doktrine.korreksjon.steg_meter;
     switch (k.type) {
       case "målmelding": {
         this.stoppIld();
@@ -34,6 +39,7 @@ export class Skytter {
           avstand: Math.max(30, k.avstand * (1 + gauss() * 0.06)),
           vinkel: vinkel + gauss() * 3 / k.avstand,
         };
+        this.nullstillGaffel();
         this.tilstand = "har_mål";
         this.svar("målmelding", rand(500, 900));
         this.etter(rand(1600, 2400), () => this.salve());
@@ -42,11 +48,7 @@ export class Skytter {
       case "korreksjon": {
         if (!this.sikte) { this.svar("målmelding_ikke_sett", rand(400, 700)); return; }
         this.stoppIld();
-        const s = this.sikte;
-        if (k.retning === "venstre") s.vinkel -= steg.side / s.avstand;
-        if (k.retning === "høyre") s.vinkel += steg.side / s.avstand;
-        if (k.retning === "kortere") s.avstand = Math.max(30, s.avstand - steg.dybde);
-        if (k.retning === "lenger") s.avstand += steg.dybde;
+        this.korriger(k.retning);
         this.tilstand = "har_mål";
         this.svar("korreksjon", rand(300, 600));
         this.etter(rand(900, 1400), () => this.salve());
@@ -77,13 +79,38 @@ export class Skytter {
     if (!this.sikte || !this.våpen) return;
     const { avstand, vinkel } = this.sikte;
     const virkning = this.tilstand === "virkning";
-    const antall = virkning ? Math.round(rand(6, 9)) : Math.round(rand(4, 6));
+    const antall = Math.round(rand(...(virkning ? VIRKNING_SKUDD : INNSKYTING_SKUDD)));
     this.våpen.salve({ x: avstand * Math.sin(vinkel), z: avstand * Math.cos(vinkel) }, antall);
     if (virkning && ++this.virkningssalver < MAKS_VIRKNINGSSALVER) {
       this.etter(rand(1800, 2800), () => this.salve());
     } else if (virkning) {
       this.tilstand = "har_mål";
     }
+  }
+
+  nullstillGaffel() {
+    // Per akse: verdien før siste korreksjon og retningen (+1/−1) på siste korreksjon.
+    this.gaffel = { side: { forrige: null, retning: 0 }, dybde: { forrige: null, retning: 0 } };
+  }
+
+  /** Flytt siktepunktet etter en korreksjon. Side regnes i vinkel, dybde i meter. */
+  korriger(retning) {
+    const s = this.sikte, kd = this.doktrine.korreksjon;
+    const akse = retning === "venstre" || retning === "høyre" ? "side" : "dybde";
+    const fortegn = retning === "høyre" || retning === "kort" ? 1 : -1; // kort = skyt lenger unna
+    const h = this.gaffel[akse];
+    const nå = akse === "side" ? s.vinkel : s.avstand;
+    const tilEnhet = (meter) => (akse === "side" ? meter / s.avstand : meter);
+    let ny;
+    if (h.retning === -fortegn && h.forrige !== null && Math.random() < (kd.midtpunkt_sannsynlighet ?? 1)) {
+      // Snudd retning: sikt midt mellom de to forrige nedslagene (litt menneskelig unøyaktighet)
+      ny = (nå + h.forrige) / 2 + tilEnhet(gauss() * 0.4);
+    } else {
+      ny = nå + fortegn * tilEnhet(rand(kd.steg_meter.min, kd.steg_meter.maks));
+    }
+    h.forrige = nå;
+    h.retning = fortegn;
+    if (akse === "side") s.vinkel = ny; else s.avstand = Math.max(30, ny);
   }
 
   stoppIld() {

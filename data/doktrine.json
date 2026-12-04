@@ -26,10 +26,12 @@
     "retninger": [
       { "id": "venstre", "tekst": "Venstre" },
       { "id": "høyre", "tekst": "Høyre" },
-      { "id": "kortere", "tekst": "Kortere" },
-      { "id": "lenger", "tekst": "Lenger" }
+      { "id": "kort", "tekst": "Kort", "forklaring": "Nedslagene er for korte – skyt lenger unna" },
+      { "id": "lang", "tekst": "Lang", "forklaring": "Nedslagene er for lange – skyt nærmere" }
     ],
-    "steg_meter": { "side": 5, "dybde": 25 }
+    "_steg_merknad": "Skytteren flytter 2–5 m fra forrige siktepunkt. Snur korreksjonen på samme akse (f.eks. høyre så venstre), sikter han midt mellom de to forrige.",
+    "steg_meter": { "min": 2, "maks": 5 },
+    "midtpunkt_sannsynlighet": 0.85
   },
 
   "fareord": [

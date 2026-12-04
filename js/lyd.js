@@ -49,6 +49,24 @@ export class Lyd {
     src.start(this.ctx.currentTime + Math.max(0, forsinkelse));
   }
 
+  /** Fiendtlig geværskudd på `avstand` meter: svakere, mørkere og forsinket med lydens hastighet. */
+  fjernskudd(avstand) {
+    if (!this.ctx || !this.skuddBuffere.length) return;
+    const ctx = this.ctx;
+    const src = ctx.createBufferSource();
+    src.buffer = this.skuddBuffere[Math.floor(Math.random() * this.skuddBuffere.length)];
+    src.playbackRate.value = 1.25 + Math.random() * 0.15; // lettere våpen enn MG-en
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = 600 + 3000 * Math.exp(-avstand / 400);
+    const styrke = ctx.createGain();
+    styrke.gain.value = Math.min(0.5, 35 / Math.max(35, avstand));
+    src.connect(lp).connect(styrke);
+    styrke.connect(this.tørr);
+    styrke.connect(this.ekkoInn);
+    src.start(ctx.currentTime + avstand / 340);
+  }
+
   lagSkudd() {
     const sr = this.ctx.sampleRate, n = Math.floor(sr * 0.45);
     const buf = this.ctx.createBuffer(2, n, sr);

@@ -27,6 +27,8 @@ og åpne http://localhost:8080.
 | `js/ballistikk.js` | Kulebane for 7,62 mm (luftmotstand + tyngde), elevasjonsløser |
 | `js/vapen.js` | Salver, sporlys (hvert 3. skudd), nedslag, rikosjetter, MG-pipe og munningsflamme |
 | `js/lyd.js` | Syntetisk skuddlyd med terrengekko (Web Audio, ingen lydfiler) |
+| `js/fiender.js` | Animerte fiendtlige soldater: kommer opp fra en tegnet startlinje, rykker fram i byks, skyter tilbake, faller ved treff |
+| `js/forbedringer.js` | Forbedringsforslag (knapp øverst til høyre), lagres lokalt i nettleseren |
 | `js/scenario.js` | Scenariomotor (stub) |
 | `js/aar.js` | Logg/AAR og eksport |
 | `data/doktrine.json` | Kommandoord, rekkefølger, korreksjonssteg, svarfraser (**utkast – må kvalitetssikres**) |

@@ -17,7 +17,21 @@
       <button class="fane" data-modus="øv" role="tab">3 Øv</button>
     </nav>
     <button class="fane lyd" id="lyd" aria-label="Lyd">🔊</button>
+    <button class="fane forbedring" id="forbedringer" aria-label="Forbedringsforslag">💡<span class="fb-etikett"> Forbedringer</span> <span class="teller" hidden></span></button>
   </header>
+
+  <dialog id="fb-dialog" class="fb-dialog">
+    <div class="fb-innhold">
+      <h2>Forbedringsforslag <button class="knapp liten" id="fb-lukk">Lukk ✕</button></h2>
+      <textarea id="fb-tekst" rows="3" placeholder="Skriv et forslag … (Ctrl+Enter for å legge til)"></textarea>
+      <div class="rad">
+        <button class="knapp primær" id="fb-legg-til">Legg til</button>
+        <button class="knapp" id="fb-eksport">Eksporter liste</button>
+      </div>
+      <ol class="fb-liste" id="fb-liste"></ol>
+      <p class="info">Forslagene lagres i denne nettleseren på denne enheten.</p>
+    </div>
+  </dialog>
 
   <main class="hoved">
     <div class="scene">
@@ -105,6 +119,20 @@
         <h2>Fareord</h2>
         <div class="rutenett r3" id="fare"></div>
         <button class="knapp" id="stans">Stans</button>
+
+        <h2>Fiende</h2>
+        <button class="knapp" id="fi-tegn">✏ Tegn startlinje i bildet</button>
+        <div class="etikett">Antall soldater</div>
+        <div class="rad tall">
+          <button class="knapp" id="fi-minus">−</button>
+          <output id="fi-antall">4</output>
+          <button class="knapp" id="fi-pluss">+</button>
+        </div>
+        <div class="rad">
+          <button class="knapp primær" id="fi-send">▶ Send fiender</button>
+          <button class="knapp" id="fi-fjern">Fjern</button>
+        </div>
+        <div id="fi-status" class="status" hidden></div>
 
         <h2>Logg <button class="knapp liten" id="logg-eksport">Eksporter</button></h2>
         <ol class="logg" id="logg"></ol>

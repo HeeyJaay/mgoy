@@ -5,6 +5,8 @@ import { Skytter } from "./skytter.js";
 import { loggLinje, eksporter, formaterTid } from "./aar.js";
 import { Lyd } from "./lyd.js";
 import { Vapen } from "./vapen.js";
+import { startForbedringer } from "./forbedringer.js";
+import { Fiender, tegnStartlinje } from "./fiender.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -14,6 +16,13 @@ const buss = new Kommandobuss(doktrine);
 const terreng = new Terreng();
 const lyd = new Lyd();
 const våpen = new Vapen({ perspektiv: () => terreng.perspektiv, lyd });
+const fiender = new Fiender({
+  lyd,
+  påTreff: (_s, igjen) => {
+    leggTilLogg(formaterTid(performance.now() - buss.start), `Treff – soldat nede (${igjen} igjen)`, "fiende");
+    oppdaterFiendeStatus();
+  },
+});
 
 const tilstand = {
   modus: "terreng",
@@ -23,6 +32,7 @@ const tilstand = {
   visLinjer: true,
   mm: { retning: 12, avstand: doktrine.målmelding.avstand.standard, hva: doktrine.målmelding.måltyper[0].id },
   boble: null,          // {tekst, til}
+  fiende: { antall: 4, linje: null, tegner: false }, // linje: {a:{x,z}, b:{x,z}} i meter på bakken
 };
 
 // ---------------------------------------------------------------- canvas/visning
@@ -56,7 +66,9 @@ const tilBildekoord = (ev) => {
 };
 
 function løkke() {
-  if (våpen.oppdater(performance.now())) skitten = true;
+  const nå = performance.now();
+  if (våpen.oppdater(nå)) skitten = true;
+  if (fiender.oppdater(nå, våpen.skudd)) skitten = true;
   if (tilstand.boble && performance.now() > tilstand.boble.til) { tilstand.boble = null; skitten = true; }
   if (skitten) { skitten = false; tegn(); }
   requestAnimationFrame(løkke);
@@ -86,6 +98,9 @@ function tegn() {
   }
   if (tilstand.modus === "øv" && p.kalibrert) {
     const v = { g, p, tilSkjerm, s: vis.s, nå: performance.now() };
+    const fl = tilstand.fiende.linje;
+    if (fl && (tilstand.fiende.tegner || !fiender.soldater.length)) tegnStartlinje(v, fl.a, fl.b, tilstand.fiende.tegner);
+    fiender.tegn(v);
     våpen.tegnScene(v);
     våpen.tegnVåpen(v);
   }
@@ -187,13 +202,15 @@ function tegnBoble(tekst) {
 // ---------------------------------------------------------------- pekerhendelser
 let drar = false;
 lerret.addEventListener("pointerdown", (ev) => {
-  if (!terreng.bilde || tilstand.modus !== "kalibrer") return;
+  if (!terreng.bilde) return;
+  if (tilstand.modus === "øv") { if (tilstand.fiende.tegner) startLinje(ev); return; }
+  if (tilstand.modus !== "kalibrer") return;
   lerret.setPointerCapture(ev.pointerId);
   drar = true;
   håndterPeker(ev, true);
 });
-lerret.addEventListener("pointermove", (ev) => { if (drar) håndterPeker(ev, false); });
-const slipp = () => { if (drar) { drar = false; terreng.perspektiv.lagre(terreng.bildeId); oppdaterKalStatus(); } };
+lerret.addEventListener("pointermove", (ev) => { if (drar) håndterPeker(ev, false); if (linjeDrar) flyttLinje(ev); });
+const slipp = () => { if (linjeDrar) { avsluttLinje(); return; } if (drar) { drar = false; terreng.perspektiv.lagre(terreng.bildeId); oppdaterKalStatus(); } };
 lerret.addEventListener("pointerup", slipp);
 lerret.addEventListener("pointercancel", slipp);
 
@@ -218,6 +235,33 @@ function håndterPeker(ev, første) {
   tegnPåNytt();
 }
 
+// Startlinje for fiender (Øv-modus): trykk og dra på bakken.
+let linjeDrar = false;
+function bakkepunkt(ev) {
+  const b = tilBildekoord(ev), r = terreng.perspektiv.tilBakke(b.x, b.y);
+  return r && r.avstand <= 2500 ? { x: r.sideavvik, z: r.avstand } : null;
+}
+function startLinje(ev) {
+  const a = bakkepunkt(ev);
+  if (!a) { visHint("Linja må ligge på bakken (under horisonten)", 1800); return; }
+  lerret.setPointerCapture(ev.pointerId);
+  linjeDrar = true;
+  tilstand.fiende.linje = { a, b: a };
+  tegnPåNytt();
+}
+function flyttLinje(ev) {
+  const b = bakkepunkt(ev);
+  if (b) { tilstand.fiende.linje.b = b; tegnPåNytt(); }
+}
+function avsluttLinje() {
+  linjeDrar = false;
+  settTegnFiendelinje(false);
+  const { a, b } = tilstand.fiende.linje;
+  const midt = Math.round(Math.hypot((a.x + b.x) / 2, (a.z + b.z) / 2));
+  visHint(`Startlinje satt (ca. ${midt} m). Trykk «Send fiender».`, 2500);
+  tegnPåNytt();
+}
+
 let hintTimer;
 function visHint(tekst, ms = 0) {
   const el = $("#hint");
@@ -231,6 +275,7 @@ function settHint() {
     ref: "Trykk på et punkt med kjent avstand",
     kontroll: "Trykk i bildet for å kontrollere avstand",
   };
+  if (tilstand.modus === "øv" && tilstand.fiende.tegner) { visHint("Trykk og dra på bakken for å tegne startlinja"); return; }
   visHint(tilstand.modus === "kalibrer" && terreng.bilde ? h[tilstand.kalSteg] : "");
 }
 
@@ -239,7 +284,7 @@ function settModus(m) {
   if (m !== "terreng" && !terreng.bilde) return;
   if (m === "øv" && !terreng.perspektiv.kalibrert) { m = "kalibrer"; }
   tilstand.modus = m;
-  $$(".fane").forEach((f) => f.setAttribute("aria-selected", String(f.dataset.modus === m)));
+  $$(".fane[data-modus]").forEach((f) => f.setAttribute("aria-selected", String(f.dataset.modus === m)));
   $$(".panel section").forEach((s) => s.classList.toggle("aktiv", s.dataset.panel === m));
   oppdaterFaner();
   settHint();
@@ -258,7 +303,7 @@ function oppdaterFaner() {
   $('.fane[data-modus="kalibrer"]').disabled = !harBilde;
   $('.fane[data-modus="øv"]').disabled = !(harBilde && terreng.perspektiv.kalibrert);
 }
-$$(".fane").forEach((f) => f.addEventListener("click", () => settModus(f.dataset.modus)));
+$$(".fane[data-modus]").forEach((f) => f.addEventListener("click", () => settModus(f.dataset.modus)));
 $$("[data-steg]").forEach((b) => b.addEventListener("click", () => settKalSteg(b.dataset.steg)));
 $$("[data-gå-steg]").forEach((b) => b.addEventListener("click", () => settKalSteg(b.dataset.gåSteg)));
 $$("[data-modus-gå]").forEach((b) => b.addEventListener("click", () => settModus(b.dataset.modusGå)));
@@ -379,6 +424,46 @@ $("#korr").append(knapp("PÅ", () => buss.send({ type: "på" }), "på"));
 for (const f of doktrine.fareord) $("#fare").append(knapp(f.tekst.toUpperCase(), () => buss.send({ type: "fare", ord: f.id }), "fare"));
 $("#stans").addEventListener("click", () => buss.send({ type: "stans" }));
 
+// ---------------------------------------------------------------- fiender
+function settTegnFiendelinje(på) {
+  tilstand.fiende.tegner = på;
+  const b = $("#fi-tegn");
+  b.classList.toggle("aktiv", på);
+  b.textContent = på ? "✏ Tegn i bildet … (trykk for å avbryte)" : "✏ Tegn startlinje i bildet";
+  settHint();
+  tegnPåNytt();
+}
+function settFiendeAntall(n) {
+  tilstand.fiende.antall = Math.max(1, Math.min(20, n));
+  $("#fi-antall").textContent = tilstand.fiende.antall;
+}
+function oppdaterFiendeStatus() {
+  const el = $("#fi-status");
+  el.hidden = !fiender.soldater.length;
+  el.textContent = `Fiender: ${fiender.antallLevende} i live · ${fiender.antallTruffet} truffet`;
+}
+$("#fi-tegn").addEventListener("click", () => settTegnFiendelinje(!tilstand.fiende.tegner));
+$("#fi-minus").addEventListener("click", () => settFiendeAntall(tilstand.fiende.antall - 1));
+$("#fi-pluss").addEventListener("click", () => settFiendeAntall(tilstand.fiende.antall + 1));
+$("#fi-send").addEventListener("click", () => {
+  const l = tilstand.fiende.linje;
+  if (!l) { settTegnFiendelinje(true); visHint("Tegn startlinja først: trykk og dra på bakken", 2500); return; }
+  fiender.send(l.a, l.b, tilstand.fiende.antall);
+  const mx = (l.a.x + l.b.x) / 2, mz = (l.a.z + l.b.z) / 2;
+  const kl = Perspektiv.klokke(Math.atan2(mx, mz) * 180 / Math.PI);
+  leggTilLogg(formaterTid(performance.now() - buss.start),
+    `Fiende: ${tilstand.fiende.antall} soldater dukker opp, kl. ${kl}, ca. ${Math.round(Math.hypot(mx, mz) / 10) * 10} m`, "fiende");
+  oppdaterFiendeStatus();
+  tegnPåNytt();
+});
+$("#fi-fjern").addEventListener("click", () => {
+  fiender.fjern();
+  tilstand.fiende.linje = null;
+  settTegnFiendelinje(false);
+  oppdaterFiendeStatus();
+});
+settFiendeAntall(tilstand.fiende.antall);
+
 // ---------------------------------------------------------------- logg + skytter
 function leggTilLogg(tid, tekst, klasse = "") {
   const li = document.createElement("li");
@@ -420,8 +505,10 @@ function oppdaterLydknapp() {
 $("#lyd").addEventListener("click", () => { lyd.init(); lyd.settPå(!lyd.på); oppdaterLydknapp(); });
 oppdaterLydknapp();
 
+startForbedringer({ knapp: $("#forbedringer"), dialog: $("#fb-dialog") });
+
 // Eksponer for feilsøking og en senere talemodul (som kaller buss.send(..., "tale")).
-window.mgoy = { buss, terreng, doktrine, våpen, lyd };
+window.mgoy = { buss, terreng, doktrine, våpen, lyd, fiender };
 
 settModus("terreng");
 oppdaterFaner();
