@@ -66,28 +66,49 @@
     "id": "cec6534d-fef9-4804-b68c-5951b4fb1f34",
     "tekst": "Det skal være mulig å få en \"Skisse\" versjon av grunnpunktene.  Så man kan lage ett grunnpunkt i bildet, og bytte til Skisseoversikt, og da velge hvor i skissen dette grunnpunktete er plassert, eller omvendt.  Gå til skissen og tegne grunnpunkter med avstander, og så bytte tilbake til bildet og plassere hvor det er i bildet, da med riktig avstand.",
     "opprettet": 1796489201796,
-    "utført": false,
-    "utførtDato": null
+    "utført": true,
+    "utførtDato": 1796490910281
   },
   {
     "id": "e31e7df3-23bc-469e-b69e-0fd4f283c941",
     "tekst": "Ok, å titte rundt er nå litt rart, fordi hvis jeg skal tryppe på knapper så må jeg se til høyre.  Gjør så man bare beveger på hodet dersom man holder inne høyre museknapp, venstre museknapp gjør fortsatt at man peker",
     "opprettet": 1796489283903,
-    "utført": false,
-    "utførtDato": null
+    "utført": true,
+    "utførtDato": 1796490910281
   },
   {
     "id": "5249a9f1-8df8-4ea9-9bf8-9ef421cb29c8",
     "tekst": "Hvis skytteren skyter en salve, og det tar lang tid (7-10 sekunder før man melder nedslag, så etterspørr skytteren korrigering, og etter 4-8 nye sekunder skyter han igjen.",
     "opprettet": 1796489495656,
-    "utført": false,
-    "utførtDato": null
+    "utført": true,
+    "utførtDato": 1796490910281
   },
   {
     "id": "6262c884-e345-429c-91be-ce31f5be6859",
     "tekst": "Sveiping skal ikke være så bred, i målområdet vil skytteren prøve sveipe frem og tilbake over kanskje ca. 10-20 meter, avhangig av hvor mange fiender det er i dette området. Og hans tar ikke en lang byge, men heller 2-4 vanlige byger",
     "opprettet": 1796489643607,
-    "utført": false,
-    "utførtDato": null
+    "utført": true,
+    "utførtDato": 1796490910281
+  },
+  {
+    "id": "5298edca-677d-4134-8bd5-e59e194f99a0",
+    "tekst": "Det skal være en knapp for \"begynn å skyt\" tilfelle skytter ikke sre målet, så man kan få sporlys ned for å korrigere, selv om skytter ikke helt vet hvor målet er.",
+    "opprettet": 1796490251654,
+    "utført": true,
+    "utførtDato": 1796490910281
+  },
+  {
+    "id": "469f2a11-168c-4a6b-bac3-3c4be11728db",
+    "tekst": "Det skal være en knapp for \"gjennta byge\", for å få skytte rtil å skyte på samme sted",
+    "opprettet": 1796490288265,
+    "utført": true,
+    "utførtDato": 1796490910281
+  },
+  {
+    "id": "76e11cf3-866e-4e43-82d0-241cae770c52",
+    "tekst": "Munningsflammen fra MGen ser litt ureslistisk ut, kan vi gjøre noe med det?",
+    "opprettet": 1796490439661,
+    "utført": true,
+    "utførtDato": 1796490910281
   }
 ]

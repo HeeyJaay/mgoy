@@ -38,8 +38,9 @@
       <canvas id="scene"></canvas>
       <div id="hint" class="hint" hidden></div>
       <div id="sceneknapper" class="sceneknapper" hidden>
-        <button class="knapp aktiv" id="se-rundt" title="Blikket følger musa · klikk for å peke">👀 Se rundt</button>
+        <button class="knapp aktiv" id="se-rundt" title="Hold høyre museknapp og dra for å se rundt · venstreklikk for å peke">👀 Se rundt</button>
         <button class="knapp" id="kikkert">🔭 Kikkert</button>
+        <button class="knapp" id="skisse" title="Kart ovenfra med grunnpunktene">🗺 Skisse</button>
         <button class="knapp" id="kikkert-zoom" hidden>4×</button>
       </div>
     </div>
@@ -104,7 +105,9 @@
 
         <div data-stegpanel="grunnpunkter">
           <p class="info">Grunnpunkter er gjenstander i terrenget som er lette å kjenne igjen (låve, stor stein,
-            veikryss). Skriv navnet og trykk på <b>foten</b> av gjenstanden i bildet.</p>
+            veikryss). Skriv navnet og trykk på <b>foten</b> av gjenstanden i bildet – eller bytt til
+            <b>🗺 Skisse</b> (nede til venstre) og tegn dem inn med avstand. Med 📷/🗺 på et grunnpunkt plasserer du
+            det i den andre visningen.</p>
           <input type="text" id="gp-navn" class="tekstfelt" placeholder="Navn, f.eks. Stor stein" maxlength="40">
           <ol class="gp-liste" id="gp-liste"></ol>
           <button class="knapp primær stor" data-modus-gå="øv">Ferdig – start øving</button>
@@ -147,7 +150,11 @@
         <div class="kryss" id="korr"></div>
         <div class="rad">
           <button class="knapp" id="mye" title="Trykk først, så en korreksjon: større steg">Mye …</button>
-          <button class="knapp" id="sveip" title="Lang byge som føres sideveis over flere mål">Sveip</button>
+          <button class="knapp" id="sveip" title="2–4 byger fram og tilbake over målområdet">Sveip</button>
+        </div>
+        <div class="rad">
+          <button class="knapp" id="skyt" title="Skyt dit skytteren sikter, selv om han ikke ser målet – gir sporlys å korrigere etter">Begynn å skyt</button>
+          <button class="knapp" id="gjenta" title="Ny byge på samme sted">Gjenta byge</button>
         </div>
         <div class="rad">
           <button class="knapp" id="neste-mål">Neste mål</button>

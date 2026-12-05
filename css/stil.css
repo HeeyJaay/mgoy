@@ -138,3 +138,6 @@ body { display: flex; flex-direction: column; }
 #gp-valg .knapp .avst { display: block; font-size: 12px; font-weight: 500; opacity: .75; }
 .gp-nytt > input { flex: 2; }
 .forklaring { font-weight: 400; text-transform: none; color: #666; }
+.gp-liste li small { color: #666; font-size: 13px; }
+.gp-liste .knapp.aktiv { background: var(--primær); color: #000; }
+.sceneknapper .knapp[hidden] { display: none; }

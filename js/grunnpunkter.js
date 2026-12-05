@@ -1,14 +1,16 @@
 // Grunnpunkter: navngitte, lett gjenkjennelige punkter i terrenget («Låven», «Stor stein») som brukes
 // i målangivelse: «Grunnpunkt låven, klokka 2, 100 m, infanteri».
-// Lagres per terrengbilde i nettleseren, som bildekoordinater relativt til bildestørrelsen
-// (så de blir liggende på samme gjenstand selv om kalibreringen justeres).
+//
+// Et grunnpunkt kan være plassert i BILDET (u, v = bildekoordinater / bildestørrelse), i SKISSEN
+// (sx = side, sz = avstand i meter, sett ovenfra), eller begge. Mangler den ene, regnes den ut fra den
+// andre gjennom kalibreringen (flatt terreng). Lagres per terrengbilde i nettleseren.
 
 const NØKKEL = "mgoy.grunnpunkter";
 const nyId = () => crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 export class Grunnpunkter {
   constructor() {
-    this.liste = [];   // {id, navn, u, v}  (u, v = bildekoordinater / bildestørrelse)
+    this.liste = [];   // {id, navn, u?, v?, sx?, sz?}
     this.bildeId = null;
   }
 
@@ -23,11 +25,30 @@ export class Grunnpunkter {
     try { localStorage.setItem(`${NØKKEL}.${this.bildeId}`, JSON.stringify(this.liste)); } catch {}
   }
 
+  /** Nytt grunnpunkt plassert i bildet. */
   leggTil(navn, bx, by, p) {
     const gp = { id: nyId(), navn, u: bx / p.bredde, v: by / p.høyde };
     this.liste.push(gp);
     this.lagre();
     return gp;
+  }
+
+  /** Nytt grunnpunkt plassert i skissen (meter). */
+  leggTilSkisse(navn, x, z) {
+    const gp = { id: nyId(), navn, sx: x, sz: z };
+    this.liste.push(gp);
+    this.lagre();
+    return gp;
+  }
+
+  settBilde(id, bx, by, p) {
+    const gp = this.finn(id);
+    if (gp) { gp.u = bx / p.bredde; gp.v = by / p.høyde; this.lagre(); }
+  }
+
+  settSkisse(id, x, z, lagre = true) {
+    const gp = this.finn(id);
+    if (gp) { gp.sx = x; gp.sz = z; if (lagre) this.lagre(); }
   }
 
   fjern(id) {
@@ -37,19 +58,40 @@ export class Grunnpunkter {
 
   finn(id) { return this.liste.find((g) => g.id === id) ?? null; }
 
-  /** Bildepunkt {x, y} i bildepiksler. */
-  bildepunkt(gp, p) { return { x: gp.u * p.bredde, y: gp.v * p.høyde }; }
+  harBilde(gp) { return gp.u != null && gp.v != null; }
+  harSkisse(gp) { return gp.sx != null && gp.sz != null; }
 
-  /** Bakkepunkt {x (side), z (avstand)} i meter, eller null over horisonten. */
+  /** Bildepunkt {x, y} i bildepiksler (fra skissen hvis ikke plassert i bildet), eller null. */
+  bildepunkt(gp, p) {
+    if (this.harBilde(gp)) return { x: gp.u * p.bredde, y: gp.v * p.høyde };
+    if (this.harSkisse(gp)) return p.tilBilde(gp.sz, gp.sx);
+    return null;
+  }
+
+  /**
+   * Bakkepunkt {x (side), z (avstand)} i meter som skytteren bruker. Bildeplasseringen går foran, fordi
+   * kulebaner og fiender lever i bildets verden; ellers brukes skissen.
+   */
   bakke(gp, p) {
-    const b = this.bildepunkt(gp, p), r = p.tilBakke(b.x, b.y);
+    if (this.harBilde(gp)) {
+      const r = p.tilBakke(gp.u * p.bredde, gp.v * p.høyde);
+      if (r) return { x: r.sideavvik, z: r.avstand };
+    }
+    return this.harSkisse(gp) ? { x: gp.sx, z: gp.sz } : null;
+  }
+
+  /** Punkt i skissen {x, z}: skisseplasseringen, ellers regnet ut fra bildet. */
+  skissepunkt(gp, p) {
+    if (this.harSkisse(gp)) return { x: gp.sx, z: gp.sz };
+    if (!this.harBilde(gp)) return null;
+    const r = p.tilBakke(gp.u * p.bredde, gp.v * p.høyde);
     return r ? { x: r.sideavvik, z: r.avstand } : null;
   }
 
   /** Grunnpunktene sortert etter avstand (bildepiksler) fra bildepunktet (bx, by). */
   nærmest(bx, by, p) {
     return this.liste
-      .map((g) => { const q = this.bildepunkt(g, p); return { gp: g, px: Math.hypot(q.x - bx, q.y - by) }; })
+      .map((g) => { const q = this.bildepunkt(g, p); return { gp: g, px: q ? Math.hypot(q.x - bx, q.y - by) : Infinity }; })
       .sort((a, b) => a.px - b.px);
   }
 }

@@ -11,7 +11,7 @@ const MUNNING_SIDE = 0.55;
 const MUNNING_UNDER = 0.12;
 const MUNNING_SKJERM = 0.82;
 const JAKKE_R = 0.026, MUNNINGSBREMS_R = 0.019;
-const STØV_MS = 2400, RØYK_MS = 1400, FLAMME_MS = 45, SPORLYS_HALE = 0.04;
+const STØV_MS = 2400, RØYK_MS = 1400, FLAMME_MS = 35, SPORLYS_HALE = 0.04;
 
 export class Vapen {
   constructor({ perspektiv, lyd, underlag }) {
@@ -160,6 +160,19 @@ export class Vapen {
     // Gresstue/kant i forgrunnen som våpenet står på (skjuler bipodføttene)
     tegnForgrunn(g, proj(...P(-0.13, -0.24, 0)), v);
 
+    // Munningsdrag: trykkbølgen virvler opp støv og gress fra bakken foran munningen
+    const bakkeY = m.y - 0.33; // bakken der tobeinsstøtta står
+    for (const sk of this.skudd) {
+      const a = (nå - sk.tStart) / 1000;
+      if (a < 0 || a > 0.8) continue;
+      const [x, , z] = P(0.35 + sk.frø * 0.45 + a * 0.3, 0, (sk.frø - 0.5) * 0.4);
+      const q = proj(x, bakkeY + 0.04 + a * 0.12, z);
+      if (!q) continue;
+      const r = (0.03 + a * 0.12) * pxm(z);
+      g.fillStyle = `rgba(165,145,110,${0.1 * (1 - a / 0.8)})`;
+      g.beginPath(); g.ellipse(q.x, q.y, r, r * 0.6, 0, 0, Math.PI * 2); g.fill();
+    }
+
     if (this.modell) {
       // Ekte 3D-modell (assets/modeller) – samme perspektiv, samme rekyl
       this.modell.tegn(v, m, this.visRetning, { x: jx, y: jy });
@@ -207,26 +220,48 @@ export class Vapen {
       }
     }
 
-    // Munningsflamme
+    // Munningsflamme: kort flamme framover langs løpet og små tunger til sidene fra munningsbremsen.
+    // I dagslys er den svak og varer bare et øyeblikk; formen varierer fra skudd til skudd.
     g.save();
     g.globalCompositeOperation = "lighter";
     for (const sk of this.skudd) {
       const a = nå - sk.tStart;
       if (a < 0 || a > FLAMME_MS) continue;
-      const pt = P(0.07), q = proj(...pt);
-      if (!q) continue;
-      const r = 0.16 * pxm(pt[2]) * (1 - a / FLAMME_MS) * (0.7 + sk.frø * 0.6);
-      const gr = g.createRadialGradient(q.x, q.y, 0, q.x, q.y, r);
-      gr.addColorStop(0, "rgba(255,255,230,1)");
-      gr.addColorStop(0.3, "rgba(255,210,90,.9)");
-      gr.addColorStop(1, "rgba(255,90,0,0)");
+      const f = sk.frø, styrke = (1 - a / FLAMME_MS) * (0.55 + 0.45 * f);
+      const L = 0.1 + 0.18 * ((f * 7.3) % 1);              // flammelengde (m)
+      const A = proj(...P(0.005)), B = proj(...P(L)), M = proj(...P(L * 0.35));
+      if (!A || !B || !M) continue;
+      const k = pxm(P(0)[2]);
+      const ex = B.x - A.x, ey = B.y - A.y, el = Math.hypot(ex, ey) || 1;
+      const nx = -ey / el, ny = ex / el;
+      const w0 = 0.02 * k, wm = (0.035 + 0.03 * ((f * 3.1) % 1)) * k;
+      const gr = g.createLinearGradient(A.x, A.y, B.x, B.y);
+      gr.addColorStop(0, `rgba(255,250,215,${0.9 * styrke})`);
+      gr.addColorStop(0.35, `rgba(255,195,85,${0.7 * styrke})`);
+      gr.addColorStop(1, "rgba(255,110,20,0)");
       g.fillStyle = gr;
-      g.beginPath(); g.arc(q.x, q.y, r, 0, Math.PI * 2); g.fill();
-      g.strokeStyle = "rgba(255,200,90,.8)"; g.lineWidth = Math.max(1.5, r * 0.08);
-      for (let i = 0; i < 6; i++) {
-        const v = sk.frø * 6.28 + i * 1.047, l = r * (1.1 + ((i * 7 + sk.frø * 10) % 3) * 0.25);
-        g.beginPath(); g.moveTo(q.x, q.y); g.lineTo(q.x + Math.cos(v) * l, q.y + Math.sin(v) * l * 0.6); g.stroke();
+      g.beginPath();
+      g.moveTo(A.x + nx * w0, A.y + ny * w0);
+      g.quadraticCurveTo(M.x + nx * wm, M.y + ny * wm, B.x, B.y);
+      g.quadraticCurveTo(M.x - nx * wm, M.y - ny * wm, A.x - nx * w0, A.y - ny * w0);
+      g.closePath(); g.fill();
+      // Tunger fra hullene i munningsbremsen
+      const n = 3 + Math.floor(f * 3);
+      g.lineCap = "round";
+      for (let i = 0; i < n; i++) {
+        const θ = f * 9 + i * (2 * Math.PI / n);
+        const l = 0.03 + 0.04 * ((f * 13 + i * 0.37) % 1);
+        const o = proj(...P(-0.03)), t = proj(...P(-0.015 + l * 0.5, Math.cos(θ) * l, Math.sin(θ) * l));
+        if (!o || !t) continue;
+        g.strokeStyle = `rgba(255,185,80,${0.5 * styrke})`;
+        g.lineWidth = Math.max(1, 0.012 * k);
+        g.beginPath(); g.moveTo(o.x, o.y); g.lineTo(t.x, t.y); g.stroke();
       }
+      // Svak glød rundt munningen
+      const r = Math.max(2, 0.07 * k * styrke);
+      const gl = g.createRadialGradient(A.x, A.y, 0, A.x, A.y, r);
+      gl.addColorStop(0, `rgba(255,220,150,${0.3 * styrke})`); gl.addColorStop(1, "rgba(255,150,50,0)");
+      g.fillStyle = gl; g.beginPath(); g.arc(A.x, A.y, r, 0, Math.PI * 2); g.fill();
     }
     g.restore();
   }

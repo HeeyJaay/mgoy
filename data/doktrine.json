@@ -10,7 +10,9 @@
     "stans":      { "felt": [], "beskrivelse": "Avbryt ild" },
     "bekjempet":  { "felt": [], "beskrivelse": "Målet er bekjempet – skytteren stanser" },
     "neste_mål":  { "felt": ["retning"], "beskrivelse": "Skift til neste mål til venstre/høyre for forrige" },
-    "sveip":      { "felt": [], "beskrivelse": "Lang byge som føres sideveis over flere mål" },
+    "sveip":      { "felt": [], "beskrivelse": "2–4 byger som føres fram og tilbake over målområdet" },
+    "skyt":       { "felt": [], "beskrivelse": "Begynn å skyt – skyt dit du sikter selv om du ikke ser målet" },
+    "gjenta":     { "felt": [], "beskrivelse": "Gjenta byge på samme sted" },
     "så_i_lendet": { "felt": ["vinkel"], "beskrivelse": "Nr. 2 peker med flat hånd i retningen han ser" },
     "grunnpunkt": { "felt": ["navn", "x", "z"], "beskrivelse": "Nr. 2 viser til et grunnpunkt" },
     "gp_mål":     { "felt": ["grunnpunkt", "klokke", "avstand", "hva"], "beskrivelse": "Målangivelse fra grunnpunkt: klokkeretning og avstand fra grunnpunktet" }
@@ -54,13 +56,21 @@
   },
 
   "sveip": {
-    "_merknad": "Skytteren fører en lang byge sideveis. Ser han flere mål rundt siktepunktet, dekker sveipet dem (+ margin), ellers ±min_halvbredde_m.",
-    "min_halvbredde_m": 8,
-    "maks_halvbredde_m": 30,
-    "margin_m": 3,
-    "skudd_per_m": 1.2,
-    "skudd": [25, 50],
-    "søk_side_m": 30
+    "_merknad": "Skytteren sveiper fram og tilbake over målområdet med 2–4 vanlige byger. Bredden er 10–20 m: 10 m for ett mål, + bredde_per_fiende_m for hver ekstra fiende han ser i området, og minst så bredt at alle han ser dekkes (+ margin).",
+    "bredde_m": [10, 20],
+    "bredde_per_fiende_m": 2.5,
+    "margin_m": 2,
+    "byger": [2, 4],
+    "skudd_per_byge": [6, 9],
+    "pause_s": [0.5, 0.9],
+    "søk_side_m": 25
+  },
+
+  "venting": {
+    "_merknad": "Etter en innskytingssalve venter skytteren på melding. Kommer ingen, spør han etter korrigering, og skyter så igjen på samme sted.",
+    "spør_etter_s": [7, 10],
+    "skyt_igjen_etter_s": [4, 8],
+    "maks_ganger": 3
   },
 
   "grunnpunkt": {
@@ -88,6 +98,9 @@
     "neste_mål": ["Sett!", "Neste mål sett."],
     "hvor": ["HVOR?"],
     "sveip": ["Sveiper!"],
+    "skyt": ["Skyter!", "Begynner å skyte."],
+    "gjenta": ["Gjentar.", "Samme sted."],
+    "spør_korreksjon": ["Korrigering?", "Hvor er nedslagene?"],
     "så_i_lendet": ["Følger.", "Ser."],
     "grunnpunkt": ["Sett grunnpunkt.", "Sett."],
     "grunnpunkt_ikke_sett": ["Ser ikke grunnpunktet!"]

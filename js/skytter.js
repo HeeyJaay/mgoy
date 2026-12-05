@@ -15,7 +15,10 @@
 //   neste_mål   -> skifter til nærmeste stående soldat til venstre/høyre for forrige mål.
 //                  Ingen innen rimelig avstand (neste_mål_maks_side_m) -> «HVOR?»
 //   «mye» + korr-> større steg (15–25 m til siden, 2,5× i dybden), ingen midtpunkt-gaffel
-//   sveip       -> én lang byge som føres sideveis over målene rundt siktepunktet
+//   sveip       -> 2–4 vanlige byger fram og tilbake over 10–20 m av målområdet
+//   skyt        -> «Begynn å skyt»: innskytingssalve dit han sikter, selv om han ikke ser målet
+//   gjenta      -> ny byge på samme sted
+//   (stille)    -> ingen melding 7–10 s etter en innskytingssalve: «Korrigering?», så ny salve etter 4–8 s
 //   så_i_lendet -> nr. 2 peker med flat hånd: skytteren svinger våpenet dit og svarer «Følger.»
 //   grunnpunkt  -> legger våpenet på grunnpunktet, «Sett grunnpunkt.»
 //   gp_mål      -> mål angitt fra grunnpunkt (klokke + avstand fra grunnpunktet): leter der,
@@ -49,6 +52,8 @@ export class Skytter {
 
   motta(k, post) {
     if (!post.gyldig) return;
+    this.avbrytVenting();
+    this.venteganger = 0;
     switch (k.type) {
       case "målmelding": {
         this.stoppIld();
@@ -156,6 +161,15 @@ export class Skytter {
         }
         break;
       }
+      case "skyt":
+      case "gjenta": {
+        if (!this.sikte) { this.svar("hvor", rand(300, 600)); break; }
+        this.stoppIld();
+        this.tilstand = "har_mål";
+        this.svar(k.type, rand(250, 450));
+        this.etter(rand(600, 900), () => this.salve());
+        break;
+      }
       case "stans":
         this.stoppIld();
         this.tilstand = this.sikte ? "har_mål" : "klar";
@@ -178,12 +192,31 @@ export class Skytter {
       this.etter(rand(1800, 2800), () => this.salve());
     } else if (virkning) {
       this.tilstand = "har_mål";
+    } else {
+      this.ventPåMelding(antall * 60000 / 1150);
     }
   }
 
+  /** Etter en innskytingssalve: kommer ingen melding, spør skytteren og skyter igjen. */
+  ventPåMelding(bygeMs) {
+    const v = this.doktrine.venting;
+    this.avbrytVenting();
+    if (!v || (this.venteganger ?? 0) >= v.maks_ganger) return;
+    this.venteTimer = setTimeout(() => {
+      this.venteganger = (this.venteganger ?? 0) + 1;
+      this.svar("spør_korreksjon", 0);
+      this.venteTimer = setTimeout(() => { this.venteTimer = null; this.salve(); }, rand(...v.skyt_igjen_etter_s) * 1000);
+    }, bygeMs + rand(...v.spør_etter_s) * 1000);
+  }
+
+  avbrytVenting() {
+    clearTimeout(this.venteTimer);
+    this.venteTimer = null;
+  }
+
   /**
-   * Sveip: én lang byge ført sideveis. Ser skytteren flere mål rundt siktepunktet, dekker han dem
-   * (med margin); ellers sveiper han ±min_halvbredde_m.
+   * Sveip: 2–4 vanlige byger fram og tilbake over målområdet. Bredden følger antall fiender han ser
+   * rundt siktepunktet (10–20 m), sentrert på dem.
    */
   sveip() {
     if (!this.sikte || !this.våpen) return;
@@ -192,16 +225,25 @@ export class Skytter {
       .map((s) => ({ side: (Math.atan2(s.x, s.z) - vinkel) * D, dybde: Math.abs(s.avstand - D) }))
       .filter((m) => Math.abs(m.side) <= sv.søk_side_m && m.dybde <= Math.max(30, 0.15 * D))
       .map((m) => m.side);
-    let fra = -sv.min_halvbredde_m, til = sv.min_halvbredde_m;
-    if (sider.length >= 2) {
-      fra = Math.min(...sider) - sv.margin_m; til = Math.max(...sider) + sv.margin_m;
-      const midt = (fra + til) / 2, halv = Math.max(sv.min_halvbredde_m, Math.min(sv.maks_halvbredde_m, (til - fra) / 2));
-      fra = midt - halv; til = midt + halv;
+    const [bMin, bMaks] = sv.bredde_m;
+    let midt = 0, bredde = bMin;
+    if (sider.length) {
+      const lo = Math.min(...sider), hi = Math.max(...sider);
+      midt = (lo + hi) / 2;
+      bredde = Math.max(bMin + sv.bredde_per_fiende_m * (sider.length - 1), hi - lo + 2 * sv.margin_m);
     }
-    if (Math.random() < 0.5) [fra, til] = [til, fra]; // starter fra en av sidene
-    const antall = Math.round(Math.max(sv.skudd[0], Math.min(sv.skudd[1], Math.abs(til - fra) * sv.skudd_per_m)));
-    const tid = this.våpen.salve({ x: D * Math.sin(vinkel), z: D * Math.cos(vinkel) }, antall, { sveip: [fra / D, til / D] });
-    this.sveiperTil = performance.now() + (tid ?? 0);
+    bredde = Math.min(bMaks, Math.max(bMin, bredde));
+    const n = sv.byger[0] + Math.floor(Math.random() * (sv.byger[1] - sv.byger[0] + 1));
+    let retning = Math.random() < 0.5 ? 1 : -1, t = 0;
+    const skuddMs = 60000 / 1150;
+    for (let i = 0; i < n; i++) {
+      const fra = (midt - retning * bredde / 2) / D, til = (midt + retning * bredde / 2) / D;
+      const antall = Math.round(rand(...sv.skudd_per_byge));
+      this.etter(t, () => this.våpen.salve({ x: D * Math.sin(vinkel), z: D * Math.cos(vinkel) }, antall, { sveip: [fra, til] }));
+      t += antall * skuddMs + rand(...sv.pause_s) * 1000;
+      retning = -retning;
+    }
+    this.sveiperTil = performance.now() + t;
   }
 
   /** Stående/synlige soldater (tom liste hvis ingen fiender). */
@@ -311,6 +353,7 @@ export class Skytter {
   }
 
   stoppIld() {
+    this.avbrytVenting();
     for (const t of this.tidtakere) clearTimeout(t);
     this.tidtakere.clear();
     this.våpen?.stopp();

@@ -45,6 +45,8 @@ const tilstand = {
   blikk: { på: true, zoom: 1.5, cx: null, cy: null, målX: null, målY: null, hintVist: false },
   hånd: null,           // pekehånd: {bx, by, t0, ned} (bildepunkt den peker mot)
   gp: { valgt: null, klokke: 12, avstand: 100, pekt: null, vis: [], visTil: 0 }, // målangivelse fra grunnpunkt
+  // Skisse: kart ovenfra med grunnpunktene. plasser = {id, hvor: "bilde"|"skisse"} mens et grunnpunkt plasseres.
+  skisse: { på: false, maksM: null, plasser: null },
 };
 
 // ---------------------------------------------------------------- canvas/visning
@@ -134,6 +136,11 @@ function tegn() {
     return;
   }
   const p = terreng.perspektiv;
+  if (skisseAktiv()) {
+    tegnSkisse(p);
+    if (tilstand.boble) tegnBoble(tilstand.boble.tekst);
+    return;
+  }
   g.drawImage(terreng.bilde, vis.ox, vis.oy, terreng.bilde.width * vis.s, terreng.bilde.height * vis.s);
 
   g.save();
@@ -146,7 +153,7 @@ function tegn() {
     tegnHorisont(p);
     if (p.ref) tegnRefpunkt(p);
     if (tilstand.kalSteg === "kontroll" && tilstand.testpunkt) tegnTestpunkt(p);
-    if (tilstand.kalSteg === "grunnpunkter" && p.kalibrert) tegnGrunnpunkter(p, grunnpunkter.liste, null);
+    if (tilstand.kalSteg === "grunnpunkter" && p.kalibrert) tegnGrunnpunkter(p, grunnpunkter.liste, tilstand.skisse.plasser?.id ?? null);
   }
   if (tilstand.modus === "øv" && p.kalibrert) {
     const v = { g, p, tilSkjerm, s: vis.s, nå: performance.now() };
@@ -279,8 +286,17 @@ function tegnKikkert(p) {
 // Grunnpunkter: markør og navn. valgt = id som framheves.
 function tegnGrunnpunkter(p, liste, valgt) {
   for (const gp of liste) {
-    const b = grunnpunkter.bildepunkt(gp, p), q = tilSkjerm(b.x, b.y);
+    const b = grunnpunkter.bildepunkt(gp, p);
+    if (!b) continue;
+    const q = tilSkjerm(b.x, b.y);
     const er = gp.id === valgt;
+    if (!grunnpunkter.harBilde(gp)) {
+      // Bare plassert i skissen: vis hvor skissen sier det er (stiplet), til det plasseres i bildet
+      g.setLineDash([4, 4]); g.lineWidth = 2; g.strokeStyle = er ? "#ffd400" : "#fff";
+      g.beginPath(); g.arc(q.x, q.y, 9, 0, Math.PI * 2); g.stroke(); g.setLineDash([]);
+      merkelapp(`${gp.navn} (fra skissen)`, q.x + 14, q.y - 8, "left", 14);
+      continue;
+    }
     g.lineWidth = 4; g.strokeStyle = "#000";
     g.beginPath(); g.moveTo(q.x, q.y); g.lineTo(q.x, q.y - 26); g.stroke();
     g.lineWidth = 2; g.strokeStyle = er ? "#ffd400" : "#fff";
@@ -365,10 +381,176 @@ function tegnBoble(tekst) {
   g.fillStyle = "#000"; g.fillText(tekst, x, y);
 }
 
+// ---------------------------------------------------------------- skisse (kart ovenfra)
+// Egen stilling nederst på midten, avstandsringer og klokkeretninger. Grunnpunkter vises der skissen
+// sier de er (fylt) eller der bildet sier de er (hul). I Øv vises valgt grunnpunkt med klokke rundt
+// seg (12 = rett bort fra oss) og punktet en målangivelse fra det peker på.
+const skisseAktiv = () => tilstand.skisse.på && !!terreng.perspektiv?.kalibrert &&
+  (tilstand.modus === "øv" || (tilstand.modus === "kalibrer" && tilstand.kalSteg === "grunnpunkter"));
+
+function skisseMål() {
+  const p = terreng.perspektiv;
+  let maks = tilstand.skisse.maksM;
+  if (!maks) {
+    const d = grunnpunkter.liste.map((gp) => grunnpunkter.skissepunkt(gp, p)).filter(Boolean).map((q) => Math.hypot(q.x, q.z));
+    maks = Math.max(300, Math.ceil(Math.max(0, ...d) * 1.2 / 100) * 100);
+  }
+  const O = { x: fit.b / 2, y: fit.h - 46 };
+  const sk = Math.min((fit.h - 100) / maks, (fit.b - 40) / (2 * maks * 0.87)); // klokka 10–2 får alltid plass
+  return { maks, O, sk, til: (x, z) => ({ x: O.x + x * sk, y: O.y - z * sk }), fra: (X, Y) => ({ x: (X - O.x) / sk, z: (O.y - Y) / sk }) };
+}
+
+function tegnSkisse(p) {
+  const S = skisseMål(), { O, sk, maks, til } = S;
+  g.fillStyle = "#f2eedf"; g.fillRect(0, 0, fit.b, fit.h);
+  // Bildeutsnittet (det kameraet ser)
+  const halv = p.fovGrader / 2 * Math.PI / 180;
+  g.fillStyle = "rgba(120,150,90,.14)";
+  g.beginPath(); g.moveTo(O.x, O.y); g.arc(O.x, O.y, maks * sk, -Math.PI / 2 - halv, -Math.PI / 2 + halv); g.closePath(); g.fill();
+  // Avstandsringer
+  const steg = maks <= 300 ? 50 : maks <= 1200 ? 100 : 200;
+  g.lineWidth = 1; g.font = "600 12px system-ui"; g.textAlign = "left"; g.textBaseline = "middle";
+  for (let d = steg; d <= maks + 1e-6; d += steg) {
+    const viktig = d % (steg * 2) === 0 || steg === 200;
+    g.strokeStyle = viktig ? "rgba(60,60,50,.45)" : "rgba(60,60,50,.2)";
+    g.beginPath(); g.arc(O.x, O.y, d * sk, Math.PI, 2 * Math.PI); g.stroke();
+    if (viktig) { g.fillStyle = "#555"; g.fillText(`${d} m`, O.x + 4, O.y - d * sk - 7); }
+  }
+  // Klokkeretninger 9–3
+  g.textAlign = "center";
+  for (let kl = -3; kl <= 3; kl++) {
+    const a = kl * Math.PI / 6, e = til(Math.sin(a) * maks, Math.cos(a) * maks);
+    g.strokeStyle = kl === 0 ? "rgba(60,60,50,.45)" : "rgba(60,60,50,.2)";
+    g.setLineDash(kl === 0 ? [] : [5, 5]);
+    g.beginPath(); g.moveTo(O.x, O.y); g.lineTo(e.x, e.y); g.stroke();
+    g.setLineDash([]);
+    const t = til(Math.sin(a) * maks * 1.04, Math.cos(a) * maks * 1.04);
+    g.fillStyle = "#333"; g.font = "700 14px system-ui"; g.fillText(String(kl <= 0 ? 12 + kl : kl), t.x, Math.min(t.y, O.y - 8));
+  }
+  // Egen stilling
+  g.fillStyle = "#1f4d8f"; g.strokeStyle = "#000"; g.lineWidth = 1.5;
+  g.beginPath(); g.moveTo(O.x, O.y - 12); g.lineTo(O.x - 9, O.y + 6); g.lineTo(O.x + 9, O.y + 6); g.closePath(); g.fill(); g.stroke();
+  g.fillStyle = "#1f4d8f"; g.font = "700 13px system-ui"; g.fillText("Egen stilling", O.x, O.y + 22);
+
+  // Skytterens sikte
+  const sik = skytter?.sikte;
+  if (sik && tilstand.modus === "øv") {
+    const q = til(sik.avstand * Math.sin(sik.vinkel), sik.avstand * Math.cos(sik.vinkel));
+    g.strokeStyle = "#c00"; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(q.x - 7, q.y); g.lineTo(q.x + 7, q.y); g.moveTo(q.x, q.y - 7); g.lineTo(q.x, q.y + 7); g.stroke();
+  }
+
+  // Grunnpunkter
+  const valgt = tilstand.modus === "øv" ? tilstand.gp.valgt : tilstand.skisse.plasser?.id;
+  for (const gp of grunnpunkter.liste) {
+    const sp = grunnpunkter.skissepunkt(gp, p);
+    if (!sp) continue;
+    const q = til(sp.x, sp.z), er = gp.id === valgt, fylt = grunnpunkter.harSkisse(gp);
+    // Avvik mellom skisse og bilde
+    if (fylt && grunnpunkter.harBilde(gp)) {
+      const r = p.tilBakke(gp.u * p.bredde, gp.v * p.høyde);
+      if (r && Math.hypot(r.sideavvik - sp.x, r.avstand - sp.z) > 5) {
+        const b = til(r.sideavvik, r.avstand);
+        g.strokeStyle = "rgba(180,60,20,.7)"; g.setLineDash([3, 3]); g.lineWidth = 1.5;
+        g.beginPath(); g.moveTo(q.x, q.y); g.lineTo(b.x, b.y); g.stroke(); g.setLineDash([]);
+        g.strokeStyle = "rgba(180,60,20,.8)"; g.beginPath(); g.arc(b.x, b.y, 4, 0, Math.PI * 2); g.stroke();
+      }
+    }
+    g.lineWidth = 2; g.strokeStyle = "#000";
+    g.fillStyle = er ? "#ffd400" : fylt ? "#8c3b2e" : "#f2eedf";
+    g.beginPath(); g.arc(q.x, q.y, 7, 0, Math.PI * 2); g.fill(); g.stroke();
+    g.fillStyle = "#111"; g.font = "700 14px system-ui"; g.textAlign = "left"; g.textBaseline = "middle";
+    g.fillText(`${gp.navn}`, q.x + 11, q.y - 1);
+    g.fillStyle = "#555"; g.font = "500 12px system-ui";
+    g.fillText(`${Math.round(Math.hypot(sp.x, sp.z) / 10) * 10} m${fylt ? "" : " (fra bildet)"}`, q.x + 11, q.y + 13);
+    if (er && tilstand.modus === "øv") tegnGpKlokke(S, sp);
+  }
+  g.textBaseline = "alphabetic";
+}
+
+/** Klokke rundt valgt grunnpunkt (12 = bort fra oss) og punktet valgt klokke/avstand peker på. */
+function tegnGpKlokke(S, sp) {
+  const { til, sk } = S, q = til(sp.x, sp.z);
+  const l = Math.hypot(sp.x, sp.z) || 1, ux = sp.x / l, uz = sp.z / l;
+  const r = Math.max(30, tilstand.gp.avstand * sk);
+  const retning = (kl) => { const θ = (kl % 12) * Math.PI / 6; return { x: Math.sin(θ) * uz + Math.cos(θ) * ux, z: -Math.sin(θ) * ux + Math.cos(θ) * uz }; };
+  g.strokeStyle = "rgba(200,150,0,.8)"; g.lineWidth = 1.5;
+  g.beginPath(); g.arc(q.x, q.y, r, 0, Math.PI * 2); g.stroke();
+  g.fillStyle = "#7a5a00"; g.font = "700 12px system-ui"; g.textAlign = "center"; g.textBaseline = "middle";
+  for (const kl of [12, 3, 6, 9]) {
+    const d = retning(kl), t = { x: q.x + d.x * (r + 11), y: q.y - d.z * (r + 11) };
+    g.fillText(String(kl), t.x, t.y);
+  }
+  const d = retning(tilstand.gp.klokke), m = { x: q.x + d.x * tilstand.gp.avstand * sk, y: q.y - d.z * tilstand.gp.avstand * sk };
+  g.strokeStyle = "#c00"; g.lineWidth = 2.5;
+  g.beginPath(); g.moveTo(q.x, q.y); g.lineTo(m.x, m.y); g.stroke();
+  g.fillStyle = "#c00"; g.beginPath(); g.arc(m.x, m.y, 5, 0, Math.PI * 2); g.fill();
+}
+
+let skisseDra = null;
+function skissePunkt(ev) {
+  const r = lerret.getBoundingClientRect();
+  return { X: ev.clientX - r.left, Y: ev.clientY - r.top };
+}
+function treffGrunnpunkt(X, Y, S) {
+  const p = terreng.perspektiv;
+  let best = null, bestD = 16;
+  for (const gp of grunnpunkter.liste) {
+    const sp = grunnpunkter.skissepunkt(gp, p);
+    if (!sp) continue;
+    const q = S.til(sp.x, sp.z), d = Math.hypot(q.x - X, q.y - Y);
+    if (d < bestD) { best = gp; bestD = d; }
+  }
+  return best;
+}
+function skisseNed(ev) {
+  const S = skisseMål(), { X, Y } = skissePunkt(ev), m = S.fra(X, Y);
+  const treff = treffGrunnpunkt(X, Y, S);
+  if (tilstand.modus === "øv") { if (treff) velgGrunnpunkt(treff.id); return; }
+  // Kalibrer ④
+  if (m.z < 5) { visHint("Grunnpunktet må ligge foran egen stilling", 1800); return; }
+  const pl = tilstand.skisse.plasser;
+  if (pl?.hvor === "skisse") {
+    grunnpunkter.settSkisse(pl.id, m.x, m.z);
+    visHint(`«${grunnpunkter.finn(pl.id)?.navn}» plassert i skissen`, 1800);
+    tilstand.skisse.plasser = null;
+  } else if (treff) {
+    lerret.setPointerCapture(ev.pointerId);
+    skisseDra = { id: treff.id, flyttet: false, x: X, y: Y };
+    return;
+  } else {
+    const felt = $("#gp-navn");
+    const navn = felt.value.trim() || `Grunnpunkt ${grunnpunkter.liste.length + 1}`;
+    grunnpunkter.leggTilSkisse(navn, m.x, m.z);
+    felt.value = "";
+    visHint(`«${navn}» lagt til i skissen (${Math.round(Math.hypot(m.x, m.z))} m) – plasser det i bildet med 📷`, 2500);
+  }
+  visGrunnpunktliste(); visGrunnpunktvalg(); settHint(); tegnPåNytt();
+}
+function skisseFlytt(ev) {
+  const { X, Y } = skissePunkt(ev);
+  if (Math.hypot(X - skisseDra.x, Y - skisseDra.y) > 4) skisseDra.flyttet = true;
+  if (!skisseDra.flyttet) return;
+  const m = skisseMål().fra(X, Y);
+  if (m.z < 5) return;
+  grunnpunkter.settSkisse(skisseDra.id, m.x, m.z, false);
+  tegnPåNytt();
+}
+function skisseOpp() {
+  if (skisseDra.flyttet) { grunnpunkter.lagre(); visGrunnpunktliste(); visGrunnpunktvalg(); }
+  skisseDra = null;
+}
+function settSkisse(på) {
+  tilstand.skisse.på = på;
+  if (på && tilstand.kikkert.på) settKikkert(false);
+  oppdaterSceneknapper(); settHint(); tegnPåNytt();
+}
+
 // ---------------------------------------------------------------- pekerhendelser
 let drar = false;
 lerret.addEventListener("pointerdown", (ev) => {
   if (!terreng.bilde) return;
+  if (skisseAktiv()) { skisseNed(ev); return; }
   if (tilstand.modus === "øv") {
     if (tilstand.fiende.tegner) startLinje(ev);
     else if (kikkertAktiv()) startPanorering(ev);
@@ -385,9 +567,11 @@ lerret.addEventListener("pointermove", (ev) => {
   if (linjeDrar) flyttLinje(ev);
   if (panorering) panorer(ev);
   if (blikkDra) draBlikk(ev);
-  else if (ev.pointerType === "mouse" && !ev.buttons) følgMus(ev);
+  if (skisseDra) skisseFlytt(ev);
 });
-const slipp = (ev) => { if (blikkDra) { avsluttBlikk(ev); return; } if (panorering) { avsluttPanorering(ev); return; } if (linjeDrar) { avsluttLinje(); return; } if (drar) { drar = false; terreng.perspektiv.lagre(terreng.bildeId); oppdaterKalStatus(); } };
+// Høyre museknapp brukes til å se rundt – ingen kontekstmeny over bildet
+lerret.addEventListener("contextmenu", (ev) => ev.preventDefault());
+const slipp = (ev) => { if (skisseDra) { skisseOpp(ev); return; } if (blikkDra) { avsluttBlikk(ev); return; } if (panorering) { avsluttPanorering(ev); return; } if (linjeDrar) { avsluttLinje(); return; } if (drar) { drar = false; terreng.perspektiv.lagre(terreng.bildeId); oppdaterKalStatus(); } };
 lerret.addEventListener("pointerup", slipp);
 lerret.addEventListener("pointercancel", slipp);
 
@@ -410,6 +594,14 @@ function håndterPeker(ev, første) {
     case "grunnpunkter": {
       if (!første) return;
       if (b.y <= p.horisontY + 2) { visHint("Trykk på foten av gjenstanden (under horisonten)", 1800); return; }
+      const pl = tilstand.skisse.plasser;
+      if (pl?.hvor === "bilde") {
+        grunnpunkter.settBilde(pl.id, b.x, b.y, p);
+        visHint(`«${grunnpunkter.finn(pl.id)?.navn}» plassert i bildet`, 1800);
+        tilstand.skisse.plasser = null;
+        visGrunnpunktliste(); visGrunnpunktvalg();
+        break;
+      }
       const felt = $("#gp-navn");
       const navn = felt.value.trim() || `Grunnpunkt ${grunnpunkter.liste.length + 1}`;
       grunnpunkter.leggTil(navn, b.x, b.y, p);
@@ -423,36 +615,31 @@ function håndterPeker(ev, første) {
   tegnPåNytt();
 }
 
-// «Se rundt» (Øv): blikket følger musa; på berøringsskjerm drar man. Et klikk/trykk uten å dra peker
-// med flat hånd mot punktet («Så i lendet»).
+// «Se rundt» (Øv): hold inne høyre museknapp og dra for å snu hodet (på berøringsskjerm: dra med
+// fingeren). Venstre klikk / trykk uten å dra peker med flat hånd mot punktet («Så i lendet»).
 let blikkDra = null;
-function følgMus(ev) {
-  if (!blikkAktiv()) return;
-  const r = lerret.getBoundingClientRect(), bl = tilstand.blikk, s = fit.s * bl.zoom;
-  const fx = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)), fy = Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height));
-  const { width: B, height: H } = terreng.bilde, hx = fit.b / 2 / s, hy = fit.h / 2 / s;
-  bl.målX = B > 2 * hx ? hx + fx * (B - 2 * hx) : B / 2;
-  bl.målY = H > 2 * hy ? hy + fy * (H - 2 * hy) : H / 2;
-}
 function startBlikk(ev) {
   lerret.setPointerCapture(ev.pointerId);
   const bl = tilstand.blikk;
-  blikkDra = { x: ev.clientX, y: ev.clientY, cx: bl.cx, cy: bl.cy, flyttet: false, mus: ev.pointerType === "mouse" };
+  const mus = ev.pointerType === "mouse";
+  blikkDra = { x: ev.clientX, y: ev.clientY, cx: bl.cx, cy: bl.cy, flyttet: false, mus, høyre: mus && ev.button === 2 };
 }
 function draBlikk(ev) {
   const dx = ev.clientX - blikkDra.x, dy = ev.clientY - blikkDra.y;
   if (Math.hypot(dx, dy) > 8) blikkDra.flyttet = true;
-  if (blikkDra.flyttet && blikkAktiv() && !blikkDra.mus) {
-    const bl = tilstand.blikk, s = fit.s * bl.zoom;
-    const c = begrensBlikk(blikkDra.cx - dx / s, blikkDra.cy - dy / s, s);
-    bl.cx = bl.målX = c.x; bl.cy = bl.målY = c.y;
-    tegnPåNytt();
-  }
+  if (!blikkDra.flyttet || !blikkAktiv()) return;
+  const bl = tilstand.blikk, s = fit.s * bl.zoom;
+  let c;
+  if (blikkDra.høyre) c = begrensBlikk(blikkDra.cx + dx / s, blikkDra.cy + dy / s, s);      // snu hodet dit musa går
+  else if (!blikkDra.mus) c = begrensBlikk(blikkDra.cx - dx / s, blikkDra.cy - dy / s, s);  // berøring: dra bildet
+  else return;
+  bl.cx = bl.målX = c.x; bl.cy = bl.målY = c.y;
+  tegnPåNytt();
 }
 function avsluttBlikk(ev) {
-  const flyttet = blikkDra.flyttet;
+  const { flyttet, høyre } = blikkDra;
   blikkDra = null;
-  if (!flyttet) pek(tilBildekoord(ev));
+  if (!høyre && !flyttet) pek(tilBildekoord(ev));
 }
 
 /** Pek med flat hånd mot bildepunktet b og si «Så i lendet». */
@@ -495,11 +682,17 @@ function avsluttPanorering(ev) {
   panorering = null;
 }
 lerret.addEventListener("wheel", (ev) => {
+  if (skisseAktiv()) {
+    ev.preventDefault();
+    const sk = tilstand.skisse;
+    sk.maksM = Math.max(100, Math.min(3000, Math.round((sk.maksM ?? skisseMål().maks) * (ev.deltaY < 0 ? 0.85 : 1.18))));
+    tegnPåNytt();
+    return;
+  }
   if (blikkAktiv()) {
     ev.preventDefault();
     const bl = tilstand.blikk;
     bl.zoom = Math.max(1, Math.min(3, +(bl.zoom * (ev.deltaY < 0 ? 1.15 : 0.87)).toFixed(2)));
-    følgMus(ev);
     tegnPåNytt();
     return;
   }
@@ -582,6 +775,12 @@ function settHint() {
   };
   if (tilstand.modus === "øv" && tilstand.fiende.tegner) { visHint("Trykk og dra på bakken for å tegne startlinja"); return; }
   if (kikkertAktiv()) { visHint(""); return; }
+  const pl = tilstand.skisse.plasser, plNavn = pl && grunnpunkter.finn(pl.id)?.navn;
+  if (pl && tilstand.modus === "kalibrer") {
+    visHint(pl.hvor === "bilde" ? `Trykk der «${plNavn}» står i bildet (foten)` : `Trykk der «${plNavn}» ligger i skissen`); return;
+  }
+  if (skisseAktiv() && tilstand.modus === "kalibrer") { visHint("Trykk i skissen for nytt grunnpunkt · dra et grunnpunkt for å flytte det"); return; }
+  if (skisseAktiv()) { visHint("Trykk på et grunnpunkt for å velge det"); return; }
   visHint(tilstand.modus === "kalibrer" && terreng.bilde ? h[tilstand.kalSteg] : "");
 }
 
@@ -592,18 +791,29 @@ function settModus(m) {
   tilstand.modus = m;
   $$(".fane[data-modus]").forEach((f) => f.setAttribute("aria-selected", String(f.dataset.modus === m)));
   $$(".panel section").forEach((s) => s.classList.toggle("aktiv", s.dataset.panel === m));
-  $("#sceneknapper").hidden = m !== "øv";
+  oppdaterSceneknapper();
   if (m === "øv" && tilstand.blikk.på && !tilstand.blikk.hintVist) {
     tilstand.blikk.hintVist = true;
-    setTimeout(() => visHint("Beveg musa for å se rundt · klikk i bildet for å peke («Så i lendet»)", 4000), 0);
+    setTimeout(() => visHint("Hold høyre museknapp og dra for å se rundt · venstreklikk i bildet for å peke («Så i lendet»)", 4000), 0);
   }
   oppdaterFaner();
   settHint();
   tegnPåNytt();
 }
+function oppdaterSceneknapper() {
+  const øv = tilstand.modus === "øv", gpSteg = tilstand.modus === "kalibrer" && tilstand.kalSteg === "grunnpunkter";
+  $("#sceneknapper").hidden = !(øv || gpSteg);
+  $("#se-rundt").hidden = !øv || tilstand.skisse.på;
+  $("#kikkert").hidden = !øv || tilstand.skisse.på;
+  if (!øv || tilstand.skisse.på) $("#kikkert-zoom").hidden = true;
+  else $("#kikkert-zoom").hidden = !tilstand.kikkert.på;
+  $("#skisse").classList.toggle("aktiv", tilstand.skisse.på);
+  $("#skisse").textContent = tilstand.skisse.på ? "📷 Bilde" : "🗺 Skisse";
+}
 function settKalSteg(steg) {
   if ((steg === "kontroll" || steg === "grunnpunkter") && !terreng.perspektiv.kalibrert) { visHint("Sett referansepunkt først", 1800); steg = "ref"; }
   tilstand.kalSteg = steg;
+  oppdaterSceneknapper();
   $$("[data-steg]").forEach((b) => b.classList.toggle("valgt", b.dataset.steg === steg));
   $$("[data-stegpanel]").forEach((p) => p.classList.toggle("aktiv", p.dataset.stegpanel === steg));
   settHint();
@@ -624,6 +834,7 @@ function nyttTerreng() {
   tilstand.testpunkt = null;
   Object.assign(tilstand.blikk, { cx: null, cy: null, målX: null, målY: null });
   Object.assign(tilstand.gp, { valgt: null, pekt: null, vis: [] });
+  Object.assign(tilstand.skisse, { maksM: null, plasser: null });
   tilstand.hånd = null;
   grunnpunkter.last(terreng.bildeId, terreng.standardGrunnpunkter ?? []);
   visGrunnpunktliste(); visGrunnpunktvalg();
@@ -764,6 +975,8 @@ $("#bekjempet").addEventListener("click", () => { nullstillTosteg(); buss.send({
 $("#neste-mål").addEventListener("click", () => settNesteMål(!nesteMålVæpnet));
 $("#mye").addEventListener("click", () => settMye(!myeVæpnet));
 $("#sveip").addEventListener("click", () => { nullstillTosteg(); buss.send({ type: "sveip" }); });
+$("#skyt").addEventListener("click", () => { nullstillTosteg(); buss.send({ type: "skyt" }); });
+$("#gjenta").addEventListener("click", () => { nullstillTosteg(); buss.send({ type: "gjenta" }); });
 
 for (const f of doktrine.fareord) $("#fare").append(knapp(f.tekst.toUpperCase(), () => buss.send({ type: "fare", ord: f.id }), "fare"));
 $("#stans").addEventListener("click", () => buss.send({ type: "stans" }));
@@ -775,13 +988,31 @@ function visGrunnpunktliste() {
   if (!grunnpunkter.liste.length) {
     const li = document.createElement("li"); li.className = "tom"; li.textContent = "Ingen grunnpunkter ennå."; ol.append(li);
   }
-  const p = terreng.perspektiv;
+  const p = terreng.perspektiv, pl = tilstand.skisse.plasser;
   for (const gp of grunnpunkter.liste) {
     const li = document.createElement("li");
     const navn = document.createElement("span");
-    const b = p?.kalibrert ? grunnpunkter.bakke(gp, p) : null;
-    navn.textContent = gp.navn + (b ? ` · ${Math.round(b.z / 10) * 10} m` : "");
-    li.append(navn, knapp("Slett", () => { grunnpunkter.fjern(gp.id); visGrunnpunktliste(); visGrunnpunktvalg(); tegnPåNytt(); }, "liten"));
+    const iB = grunnpunkter.harBilde(gp), iS = grunnpunkter.harSkisse(gp);
+    const dB = iB && p?.kalibrert ? p.tilBakke(gp.u * p.bredde, gp.v * p.høyde)?.avstand : null;
+    const dS = iS ? Math.hypot(gp.sx, gp.sz) : null;
+    const m = (d) => `${Math.round(d / 10) * 10} m`;
+    navn.innerHTML = "";
+    navn.append(gp.navn);
+    const info = document.createElement("small");
+    info.textContent = ` · 📷 ${iB ? (dB ? m(dB) : "✓") : "–"} · 🗺 ${iS ? m(dS) : "–"}`;
+    navn.append(info);
+    const plasser = (hvor) => {
+      const aktiv = pl?.id === gp.id && pl.hvor === hvor;
+      const b = knapp(hvor === "bilde" ? "📷" : "🗺", () => {
+        tilstand.skisse.plasser = aktiv ? null : { id: gp.id, hvor };
+        if (!aktiv) settSkisse(hvor === "skisse"); else { settHint(); tegnPåNytt(); }
+        visGrunnpunktliste();
+      }, `liten${aktiv ? " aktiv" : ""}`);
+      b.title = hvor === "bilde" ? "Plasser i bildet" : "Plasser i skissen";
+      return b;
+    };
+    li.append(navn, plasser("bilde"), plasser("skisse"),
+      knapp("Slett", () => { grunnpunkter.fjern(gp.id); if (pl?.id === gp.id) tilstand.skisse.plasser = null; visGrunnpunktliste(); visGrunnpunktvalg(); tegnPåNytt(); }, "liten"));
     ol.append(li);
   }
 }
@@ -821,12 +1052,12 @@ function velgGrunnpunkt(id) {
 }
 
 for (const kl of [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) {
-  const b = knapp(String(kl), () => { tilstand.gp.klokke = kl; velg("#gp-klokke", kl); });
+  const b = knapp(String(kl), () => { tilstand.gp.klokke = kl; velg("#gp-klokke", kl); tegnPåNytt(); });
   b.dataset.v = kl; $("#gp-klokke").append(b);
 }
 velg("#gp-klokke", tilstand.gp.klokke);
 for (const a of doktrine.grunnpunkt.avstander) {
-  const b = knapp(`${a} m`, () => { tilstand.gp.avstand = a; velg("#gp-avstand", a); });
+  const b = knapp(`${a} m`, () => { tilstand.gp.avstand = a; velg("#gp-avstand", a); tegnPåNytt(); });
   b.dataset.v = a; $("#gp-avstand").append(b);
 }
 velg("#gp-avstand", tilstand.gp.avstand);
@@ -852,11 +1083,12 @@ function nyttGrunnpunktHer() {
 $("#gp-nytt-legg").addEventListener("click", nyttGrunnpunktHer);
 $("#gp-nytt-navn").addEventListener("keydown", (e) => { if (e.key === "Enter") nyttGrunnpunktHer(); });
 
+$("#skisse").addEventListener("click", () => { tilstand.skisse.plasser = null; visGrunnpunktliste(); settSkisse(!tilstand.skisse.på); });
 $("#se-rundt").addEventListener("click", () => {
   const bl = tilstand.blikk;
   bl.på = !bl.på;
   $("#se-rundt").classList.toggle("aktiv", bl.på);
-  if (bl.på) visHint("Beveg musa for å se rundt · klikk i bildet for å peke", 2500);
+  if (bl.på) visHint("Hold høyre museknapp og dra for å se rundt · venstreklikk for å peke", 2500);
   tegnPåNytt();
 });
 

@@ -72,6 +72,8 @@ export function kommandoTilTekst(k, doktrine) {
       return (k.mye ? `Mye ${r.toLowerCase()}` : r) + "!";
     }
     case "sveip": return "Sveip!";
+    case "skyt": return "Begynn å skyt!";
+    case "gjenta": return "Gjenta byge!";
     case "så_i_lendet": return `Så i lendet! (peker ${Math.round(k.vinkel * 180 / Math.PI)}°${k.avstand ? `, ca. ${Math.round(k.avstand / 10) * 10} m` : ""})`;
     case "grunnpunkt": return `${k.navn}!`;
     case "gp_mål": return `${k.grunnpunkt}, klokka ${k.klokke}, ${k.avstand} m, ${finn(doktrine.målmelding.måltyper, k.hva).toLowerCase()}`;
