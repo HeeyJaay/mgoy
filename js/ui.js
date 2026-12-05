@@ -22,6 +22,8 @@ const våpen = new Vapen({ perspektiv: () => terreng.perspektiv, lyd, underlag: 
 lastVåpenmodell("assets/modeller/mg42/mg42").then((m) => { våpen.modell = m; tegnPåNytt(); });
 const fiender = new Fiender({
   lyd,
+  underlag: (x, z) => terreng.bakkefarge(x, z),
+  dis: () => { const p = terreng.perspektiv; return p ? terreng.farge(p.xC, p.horisontY - 6, 4) : null; },
   påTreff: (soldat, igjen) => {
     leggTilLogg(formaterTid(performance.now() - buss.start), `Treff – soldat nede (${igjen} igjen)`, "fiende");
     oppdaterFiendeStatus();
@@ -878,6 +880,7 @@ function oppdaterFiendeStatus() {
   el.textContent = `Fiender: ${fiender.antallLevende} i live · ${fiender.antallTruffet} truffet` + (nede ? ` · ${nede} holdt nede` : "");
 }
 $("#fi-tegn").addEventListener("click", () => settTegnFiendelinje(!tilstand.fiende.tegner));
+$("#fi-forstørr").addEventListener("change", (e) => { fiender.forstørr = e.target.checked; tegnPåNytt(); });
 $("#fi-minus").addEventListener("click", () => settFiendeAntall(tilstand.fiende.antall - 1));
 $("#fi-pluss").addEventListener("click", () => settFiendeAntall(tilstand.fiende.antall + 1));
 $("#fi-send").addEventListener("click", () => {

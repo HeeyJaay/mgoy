@@ -7,13 +7,12 @@
 // u = side (m) og v = høyde (m) relativt til fotpunktet.
 import { posVed } from "./ballistikk.js";
 
-const MIN_PX = 14;          // minste figurhøyde på skjermen (px) – ellers blir de usynlige på lang avstand
+const MIN_PX = 14;          // minste figurhøyde (px) i hjelpemodus («Forstørr fiender»)
 const UNDERTRYKK_M = 10;    // nedslag nærmere enn dette får løpende soldater til å kaste seg ned
 // Undertrykking bygger seg opp: hvert nærtreff øker «trykket», som synker igjen med halveringstid TRYKK_HALVERING.
 // Høyt trykk = soldaten blir liggende med hodet nede, skyter ikke tilbake og venter lenge før han rykker fram.
 const TRYKK_HALVERING_MS = 6000;
 const TRYKK_SKYTER_IKKE = 1.2, TRYKK_HOLDT_NEDE = 2.5;
-const FARGE = "#2f3520", HJELM = "#23261a", VÅPENFARGE = "#111";
 
 // ------------------------------------------------------------------ poser
 const LEDD = ["hode", "nakke", "hofte", "håndV", "håndH", "kneV", "fotV", "kneH", "fotH"];
@@ -58,6 +57,7 @@ class Soldat {
     this.stopp = Math.max(40, this.startAvstand * 0.4); // går ikke nærmere enn dette
     this.fart = rand(3.0, 4.6);
     this.speil = Math.random() < 0.5 ? -1 : 1;
+    this.frø = Math.random();
     this.φ = Math.random() * 6;
     this.pose = SKJULT;
     this.blinkTil = 0;
@@ -82,6 +82,8 @@ class Soldat {
     if (m === "løper") {
       // Neste byks: 8–20 m mot oss, med litt sidevariasjon
       const L = rand(8, 20), d = this.avstand;
+      this.fart = rand(2.8, 5.2);          // tempoet varierer fra byks til byks
+      this.sving = rand(0.08, 0.22) * (Math.random() < 0.5 ? -1 : 1); // svinger litt underveis
       const vinkel = Math.atan2(-this.x, -this.z) + rand(-0.25, 0.25);
       this.byksMål = { x: this.x + Math.sin(vinkel) * Math.min(L, d - this.stopp + 1), z: this.z + Math.cos(vinkel) * Math.min(L, d - this.stopp + 1) };
     }
@@ -114,7 +116,11 @@ class Soldat {
         const dx = this.byksMål.x - this.x, dz = this.byksMål.z - this.z, l = Math.hypot(dx, dz);
         const steg = this.fart * dt;
         if (l <= steg || this.avstand <= this.stopp) this.settModus("kaster", nå, 0.45, 0.45);
-        else { this.x += dx / l * steg; this.z += dz / l * steg; this.φ += steg * 2.4; }
+        else {
+          // Løper ikke snorrett: retningen pendler litt rundt målet for byksen
+          const a = Math.atan2(dx, dz) + this.sving * Math.sin(this.φ * 0.35);
+          this.x += Math.sin(a) * steg; this.z += Math.cos(a) * steg; this.φ += steg * 2.4;
+        }
         break;
       }
       case "kaster": if (ferdig) { this.dukker = this.trykk(nå) >= TRYKK_HOLDT_NEDE; this.settModus("ligger", nå, rand(2, 5), 0.1); } break;
@@ -145,6 +151,11 @@ class Soldat {
     }
     const k = this.overgang > 0 ? myk(Math.min(1, (nå - this.t0) / this.overgang)) : 1;
     this.pose = blend(this.fraPose, this.målPose(), k, (this.modus === "faller" || this.modus === "død") ? this.speil : 1);
+    // Liggende som ikke er holdt nede, løfter hodet litt og ser seg rundt
+    if (this.modus === "ligger" && !this.dukker && k >= 1) {
+      const t = nå / 1000 + this.frø * 20;
+      this.pose.hode = [this.pose.hode[0] + 0.05 * Math.sin(t * 0.9), this.pose.hode[1] + 0.03 * Math.max(0, Math.sin(t * 0.37))];
+    }
   }
 
   /**
@@ -169,8 +180,11 @@ class Soldat {
 
 // ------------------------------------------------------------------ gruppe
 export class Fiender {
-  constructor({ lyd, påTreff } = {}) {
+  constructor({ lyd, påTreff, underlag, dis } = {}) {
     this.lyd = lyd;
+    this.underlag = underlag; // (x, z) -> {r, g, b} bakkefargen der soldaten er
+    this.dis = dis;           // () -> {r, g, b} fargen like over horisonten (luftperspektiv)
+    this.forstørr = false;    // hjelpemodus: minst MIN_PX høye figurer
     this.påTreff = påTreff ?? (() => {});
     this.soldater = [];
     this.forrigeNå = null;
@@ -250,49 +264,161 @@ export class Fiender {
 
   // ------------------------------------------------------------------ tegning
   // v = {g, p, tilSkjerm, s, nå}
+  //
+  // Realisme: soldatene tegnes i riktig størrelse (en soldat på 400 m er bare noen få piksler – man
+  // ser ham på bevegelse, silhuett og kontrast), med uniform som tar farge av terrenget, luftperspektiv
+  // (blekere og blåligere langt unna), skygge på bakken og gress som skjuler føtter og liggende kropp.
+  // «forstørr» (hjelpemodus) gir minst MIN_PX høye figurer, som før.
   tegn(v) {
     const { g, p, tilSkjerm, s: skala, nå } = v;
     const synlige = this.soldater.filter((s) => s.synlig).sort((a, b) => b.z - a.z);
+    const dis = this.dis?.() ?? { r: 200, g: 208, b: 212 };
     g.save();
     g.lineCap = "round"; g.lineJoin = "round";
     for (const s of synlige) {
       const q = p.punkt(s.x, 0, s.z);
       if (!q) continue;
       const fot = tilSkjerm(q.x, q.y);
-      const k = Math.max(p.f / s.z * skala, MIN_PX / 1.75);
+      const ekte = p.f / s.z * skala;                      // piksler per meter
+      const k = this.forstørr ? Math.max(ekte, MIN_PX / 1.75) : ekte;
+      this.oppdaterFarger(s, dis);
+      const F = s.farger;
       const P = (l) => [fot.x + s.pose[l][0] * k, fot.y - s.pose[l][1] * k];
-      const linje = (a, b, w, farge = FARGE) => {
-        g.strokeStyle = farge; g.lineWidth = Math.max(1, w * k);
+      const pt = (u, h) => [fot.x + u * k, fot.y - h * k];
+      // Linje med bredde i meter; tynnere enn 1 px tegnes som 1 px med tilsvarende gjennomsiktighet
+      const linje = (a, b, w, farge) => {
+        const px = w * k;
+        g.globalAlpha = Math.min(1, px);
+        g.strokeStyle = farge; g.lineWidth = Math.max(1, px);
         g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke();
+        g.globalAlpha = 1;
       };
-      const nakke = P("nakke"), hofte = P("hofte");
-      const skuldV = [nakke[0] - 0.17 * k, nakke[1] + 0.05 * k], skuldH = [nakke[0] + 0.17 * k, nakke[1] + 0.05 * k];
-      // Bein
-      linje(hofte, P("kneV"), 0.16); linje(P("kneV"), P("fotV"), 0.14);
-      linje(hofte, P("kneH"), 0.16); linje(P("kneH"), P("fotH"), 0.14);
-      // Kropp
-      linje(nakke, hofte, 0.36);
-      linje(skuldV, skuldH, 0.16);
-      // Armer og våpen
-      linje(skuldV, P("håndV"), 0.11); linje(skuldH, P("håndH"), 0.11);
+      const flate = (punkter, farge) => {
+        g.fillStyle = farge;
+        g.beginPath(); punkter.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fill();
+      };
+      const liten = 1.8 * k < 7; // under ~7 px høy: detaljer synes ikke, tegn bare silhuetten
+
+      // Skygge på bakken (sola fra venstre og ovenfra; bakken ses svært flatt fra vår høyde)
+      const ligger = s.pose.hode[1] < 0.6;
+      const bredde = ligger ? 0.75 : 0.45;
+      const flat = Math.max(0.04, p.kamerahøyde / s.z);
+      g.fillStyle = `rgba(0,0,0,${s.modus === "død" ? 0.25 : 0.22})`;
+      g.beginPath();
+      g.ellipse(fot.x + 0.25 * k, fot.y + 0.5 * flat * k, Math.max(0.8, (bredde + 0.3) * k), Math.max(0.4, (ligger ? 1.4 : 0.5) * flat * k), 0, 0, Math.PI * 2);
+      g.fill();
+
+      const nakke = P("nakke"), hofte = P("hofte"), hode = P("hode");
       const hV = P("håndV"), hH = P("håndH");
-      const vx = hH[0] - hV[0], vy = hH[1] - hV[1];
-      linje([hV[0] - vx * 0.3, hV[1] - vy * 0.3], [hH[0] + vx * 0.5, hH[1] + vy * 0.5], 0.06, VÅPENFARGE);
-      // Hode med hjelm
-      const h = P("hode");
-      g.fillStyle = HJELM;
-      g.beginPath(); g.arc(h[0], h[1], Math.max(1.5, 0.12 * k), 0, Math.PI * 2); g.fill();
-      // Munningsflamme når han skyter
+      const ux = nakke[0] - hofte[0], uy = nakke[1] - hofte[1], ul = Math.hypot(ux, uy) || 1;
+      const nx = -uy / ul, ny = ux / ul; // på tvers av overkroppen
+      const skulder = (sd) => [nakke[0] + nx * 0.19 * k * sd - ux / ul * 0.03 * k, nakke[1] + ny * 0.19 * k * sd - uy / ul * 0.03 * k];
+      const sV = skulder(-1), sH = skulder(1);
+      const albue = (sk, h, sd) => {
+        const mx = (sk[0] + h[0]) / 2, my = (sk[1] + h[1]) / 2;
+        return [mx + nx * 0.07 * k * sd, my + 0.06 * k]; // albuen litt ut og ned
+      };
+
+      if (liten) {
+        // Silhuett: kropp, bein og hode som noen få flekker – nok til at bevegelse og form synes
+        linje(hofte, P("fotV"), 0.2, F.mørk); linje(hofte, P("fotH"), 0.2, F.mørk);
+        linje(nakke, hofte, 0.4, F.base);
+        linje(sV, hV, 0.13, F.mørk); linje(sH, hH, 0.13, F.mørk);
+        linje(hode, hode, 0.27, F.hjelm);
+      } else {
+        // Bein: lår og legg, støvler
+        for (const [kne, fotP, fjern] of [[P("kneV"), P("fotV"), true], [P("kneH"), P("fotH"), false]]) {
+          const c = fjern ? F.mørk : F.base;
+          linje(hofte, kne, 0.17, c); linje(kne, fotP, 0.14, c);
+          linje(fotP, [fotP[0] + (fotP[0] - kne[0]) * 0.15, fotP[1] + 0.02 * k], 0.12, F.støvel);
+        }
+        // Overkropp: avsmalnende mot hofta, lysere øverst (lys ovenfra)
+        const kropp = [
+          [sV[0], sV[1]], [sH[0], sH[1]],
+          [hofte[0] + nx * 0.15 * k, hofte[1] + ny * 0.15 * k], [hofte[0] - nx * 0.15 * k, hofte[1] - ny * 0.15 * k],
+        ];
+        const gr = g.createLinearGradient(nakke[0], nakke[1], hofte[0], hofte[1]);
+        gr.addColorStop(0, F.lys); gr.addColorStop(1, F.base);
+        flate(kropp, gr);
+        // Stridsvest / magasinlommer og belte
+        const vest = (a, b) => [nakke[0] + (hofte[0] - nakke[0]) * a, nakke[1] + (hofte[1] - nakke[1]) * a, b];
+        const [vx1, vy1] = vest(0.35), [vx2, vy2] = vest(0.72);
+        flate([[vx1 - nx * 0.15 * k, vy1 - ny * 0.15 * k], [vx1 + nx * 0.15 * k, vy1 + ny * 0.15 * k],
+          [vx2 + nx * 0.14 * k, vy2 + ny * 0.14 * k], [vx2 - nx * 0.14 * k, vy2 - ny * 0.14 * k]], F.utstyr);
+        const [bx, by] = vest(0.93);
+        linje([bx - nx * 0.15 * k, by - ny * 0.15 * k], [bx + nx * 0.15 * k, by + ny * 0.15 * k], 0.05, F.utstyr);
+        // Armer med albue, fjerneste arm mørkest
+        const aV = albue(sV, hV, -1), aH = albue(sH, hH, 1);
+        linje(sV, aV, 0.11, F.mørk); linje(aV, hV, 0.095, F.mørk);
+        linje(sH, aH, 0.11, F.base); linje(aH, hH, 0.095, F.base);
+        // Våpen (gevær) mellom hendene, stikker fram foran
+        const vx = hH[0] - hV[0], vy = hH[1] - hV[1];
+        linje([hV[0] - vx * 0.35, hV[1] - vy * 0.35], [hH[0] + vx * 0.55, hH[1] + vy * 0.55], 0.055, F.våpen);
+        // Hender
+        linje(hV, hV, 0.08, F.hud); linje(hH, hH, 0.08, F.hud);
+        // Hode: ansikt (kamosminket, mørkt) og hjelm med trekk og kant
+        linje(hode, hode, 0.17, F.ansikt);
+        const r = 0.135 * k;
+        g.fillStyle = F.hjelm;
+        g.beginPath(); g.ellipse(hode[0], hode[1] - 0.025 * k, r, r * 0.82, 0, Math.PI, 0); g.closePath(); g.fill();
+        linje([hode[0] - r * 1.08, hode[1] - 0.02 * k], [hode[0] + r * 1.08, hode[1] - 0.02 * k], 0.03, F.hjelmKant);
+      }
+
+      // Gress foran føttene: skjuler støvler og store deler av en liggende kropp
+      if (s.gress > 0 && s.modus !== "skjult") {
+        const h = s.gress, b = (ligger ? 0.95 : 0.4) + 0.15;
+        g.fillStyle = F.gress;
+        g.beginPath();
+        g.moveTo(fot.x - b * k, fot.y + 0.5);
+        const n = Math.max(3, Math.min(14, Math.round(b * k / 2.5)));
+        for (let i = 0; i <= n; i++) {
+          const u = -b + (2 * b * i) / n;
+          const strå = h * (0.55 + 0.45 * Math.abs(Math.sin((i + s.frø * 17) * 2.3)));
+          g.lineTo(fot.x + u * k, fot.y - strå * k);
+          if (i < n) g.lineTo(fot.x + (u + b / n) * k, fot.y - strå * 0.45 * k);
+        }
+        g.lineTo(fot.x + b * k, fot.y + 0.5);
+        g.closePath(); g.fill();
+      }
+
+      // Munningsflamme når han skyter – synes godt også på lang avstand
       if (s.blinkTil > nå) {
         const r = Math.max(2.5, 0.22 * k);
+        const [mx, my] = liten ? P("håndH") : [hH[0] + (hH[0] - hV[0]) * 0.55, hH[1] + (hH[1] - hV[1]) * 0.55];
         g.save(); g.globalCompositeOperation = "lighter";
-        const gr = g.createRadialGradient(hH[0], hH[1], 0, hH[0], hH[1], r);
+        const gr = g.createRadialGradient(mx, my, 0, mx, my, r);
         gr.addColorStop(0, "rgba(255,255,220,1)"); gr.addColorStop(0.4, "rgba(255,200,80,.9)"); gr.addColorStop(1, "rgba(255,90,0,0)");
-        g.fillStyle = gr; g.beginPath(); g.arc(hH[0], hH[1], r, 0, Math.PI * 2); g.fill();
+        g.fillStyle = gr; g.beginPath(); g.arc(mx, my, r, 0, Math.PI * 2); g.fill();
         g.restore();
       }
     }
     g.restore();
+  }
+
+  /**
+   * Farger for en soldat: uniformen tar litt farge av bakken der han er (kamuflasje), og alt blandes
+   * mot disfargen over horisonten etter avstand (luftperspektiv). Regnes på nytt når han har flyttet seg.
+   */
+  oppdaterFarger(s, dis) {
+    if (s.farger && Math.hypot(s.x - s.fargeX, s.z - s.fargeZ) < 4) return;
+    s.fargeX = s.x; s.fargeZ = s.z;
+    const bakke = this.underlag?.(s.x, s.z) ?? { r: 95, g: 110, b: 60 };
+    const luft = 1 - Math.exp(-s.avstand / 2200);
+    const bland = (c, m, t) => ({ r: c.r + (m.r - c.r) * t, g: c.g + (m.g - c.g) * t, b: c.b + (m.b - c.b) * t });
+    const lag = (c, lys = 1) => {
+      const d = bland({ r: c.r * lys, g: c.g * lys, b: c.b * lys }, dis, luft);
+      return `rgb(${Math.round(d.r)},${Math.round(d.g)},${Math.round(d.b)})`;
+    };
+    const uniform = bland({ r: 74, g: 80, b: 52 }, bakke, 0.3);
+    s.farger = {
+      base: lag(uniform), lys: lag(uniform, 1.22), mørk: lag(uniform, 0.72),
+      utstyr: lag({ r: 58, g: 60, b: 42 }), støvel: lag({ r: 30, g: 28, b: 24 }),
+      hjelm: lag(bland({ r: 70, g: 74, b: 50 }, bakke, 0.25), 0.95), hjelmKant: lag({ r: 45, g: 47, b: 33 }),
+      ansikt: lag({ r: 92, g: 80, b: 62 }), hud: lag({ r: 120, g: 100, b: 78 }), våpen: lag({ r: 22, g: 22, b: 20 }),
+      gress: lag(bland(bakke, { r: 60, g: 80, b: 35 }, 0.25), 0.92),
+    };
+    // Gress som skjuler – bare der bakken er grønn (ikke på vei, grus eller stein)
+    s.gress = bakke.g > bakke.r * 1.05 && bakke.g > bakke.b * 1.15 ? 0.1 + s.frø * 0.14 : 0;
   }
 }
 
