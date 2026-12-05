@@ -29,7 +29,7 @@
         <button class="knapp" id="fb-eksport">Eksporter liste</button>
       </div>
       <ol class="fb-liste" id="fb-liste"></ol>
-      <p class="info">Forslagene lagres i denne nettleseren på denne enheten.</p>
+      <p class="info" id="fb-lagring"></p>
     </div>
   </dialog>
 
@@ -37,6 +37,10 @@
     <div class="scene">
       <canvas id="scene"></canvas>
       <div id="hint" class="hint" hidden></div>
+      <div id="sceneknapper" class="sceneknapper" hidden>
+        <button class="knapp" id="kikkert">🔭 Kikkert</button>
+        <button class="knapp" id="kikkert-zoom" hidden>4×</button>
+      </div>
     </div>
 
     <aside class="panel">
@@ -115,6 +119,10 @@
 
         <h2>Korreksjon</h2>
         <div class="kryss" id="korr"></div>
+        <div class="rad">
+          <button class="knapp" id="neste-mål">Neste mål</button>
+          <button class="knapp" id="bekjempet">Mål bekjempet</button>
+        </div>
 
         <h2>Fareord</h2>
         <div class="rutenett r3" id="fare"></div>

@@ -57,19 +57,24 @@ export function posVed(punkter, t) {
 }
 
 /**
+ * Horisontal rekkevidde (m) til nedslag på flat mark for elevasjon `el` (rad), med munningen h meter
+ * over bakken. Infinity hvis kulen ikke lander innen 8 s.
+ */
+export function rekkevidde(h, el) {
+  const r = simuler({ x: 0, y: h, z: 0 }, { x: 0, y: MG3.v0 * Math.sin(el), z: MG3.v0 * Math.cos(el) },
+    { tMaks: 8, dt: 0.004, lagreHver: 10 });
+  return r.treff ? r.treff.z : Infinity;
+}
+
+/**
  * Finn elevasjonsvinkel (rad) som gir nedslag på horisontal avstand D fra munningen,
  * når munningen står h meter over bakken. Halveringsmetode.
  */
 export function løsElevasjon(h, D) {
-  const rekkevidde = (el) => {
-    const r = simuler({ x: 0, y: h, z: 0 }, { x: 0, y: MG3.v0 * Math.sin(el), z: MG3.v0 * Math.cos(el) },
-      { tMaks: 6, dt: 0.004, lagreHver: 10 });
-    return r.treff ? r.treff.z : Infinity;
-  };
   let lo = -0.6, hi = 0.3;
   for (let i = 0; i < 30; i++) {
     const m = (lo + hi) / 2;
-    (rekkevidde(m) < D ? (lo = m) : (hi = m));
+    (rekkevidde(h, m) < D ? (lo = m) : (hi = m));
   }
   return (lo + hi) / 2;
 }

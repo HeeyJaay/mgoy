@@ -50,6 +50,10 @@ body { display: flex; flex-direction: column; }
 .hint { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: rgba(0,0,0,.8);
   color: #fff; padding: 8px 16px; border-radius: 10px; font-weight: 600; pointer-events: none; text-align: center; }
 
+.sceneknapper { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 8px; }
+.sceneknapper[hidden] { display: none; }
+.sceneknapper .knapp { min-height: 48px; font-size: 17px; background: rgba(255,255,255,.92); }
+.sceneknapper .knapp.aktiv { background: var(--primær); color: #000; border-color: #000; }
 .panel { width: var(--panel-b); background: var(--panel); overflow-y: auto; padding: 12px 14px 24px; }
 .panel section { display: none; flex-direction: column; gap: 10px; }
 .panel section.aktiv { display: flex; }

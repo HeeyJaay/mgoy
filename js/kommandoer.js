@@ -71,6 +71,8 @@ export function kommandoTilTekst(k, doktrine) {
     case "på": return "På!";
     case "fare": return finn(doktrine.fareord, k.ord).toUpperCase() + "!";
     case "stans": return "Stans!";
+    case "bekjempet": return "Mål bekjempet!";
+    case "neste_mål": return `Neste mål, ${finn(doktrine.korreksjon.retninger, k.retning).toLowerCase()}!`;
     default: return JSON.stringify(k);
   }
 }

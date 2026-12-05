@@ -1,0 +1,30 @@
+[
+  {
+    "id": "17b8c97f-38ab-4689-aaca-d5d1049dc991",
+    "tekst": "Når man melder ett mål, og skytteren har sett det, så er det naturlig at han begynner skyte ganske nærme målet, men ikke nødvendig vis perfekt på.  Det skal ikke være nødvendig å justere inn fra hundrevis av meter unna målet.",
+    "opprettet": 1796408519823,
+    "utført": true,
+    "utførtDato": 1796409258561
+  },
+  {
+    "id": "6d3b939c-cd35-426c-a750-607bd1f60f27",
+    "tekst": "Det må enda en knapp for \"mål bekjempet\"",
+    "opprettet": 1796408550721,
+    "utført": true,
+    "utførtDato": 1796409258561
+  },
+  {
+    "id": "6768743c-51de-438d-a445-defbd7726897",
+    "tekst": "Når ett mål er meldt med flere mål i seg, f.eks. flere infanteri. Så er det er det naturlig at når en soldat er bekjempet så slutter skytteren skyte, fortsette skyte når man melder nytt mål (lag knapp) og sier venstre/høyre, da begynner skytteren skyte på neste mål til venstre/høyre for forrige.  Såfremt det ikke er veldig stor avstand mellom dem.  Da melder skytteren \"HVOR?\"",
+    "opprettet": 1796408684175,
+    "utført": true,
+    "utførtDato": 1796409258561
+  },
+  {
+    "id": "7ccf1429-6fc2-4a5c-9bd7-50f839de9539",
+    "tekst": "Det skal være en \"kikkert\" så man kan klikke på og zoome in og se rundt",
+    "opprettet": 1796408708315,
+    "utført": true,
+    "utførtDato": 1796409258561
+  }
+]

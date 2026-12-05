@@ -7,7 +7,9 @@
     "korreksjon": { "felt": ["retning"], "beskrivelse": "Nr. 2 korrigerer etter observert nedslag" },
     "på":         { "felt": [], "beskrivelse": "Nedslag er i målet" },
     "fare":       { "felt": ["ord"], "beskrivelse": "Fareord som krever umiddelbar reaksjon" },
-    "stans":      { "felt": [], "beskrivelse": "Avbryt ild" }
+    "stans":      { "felt": [], "beskrivelse": "Avbryt ild" },
+    "bekjempet":  { "felt": [], "beskrivelse": "Målet er bekjempet – skytteren stanser" },
+    "neste_mål":  { "felt": ["retning"], "beskrivelse": "Skift til neste mål til venstre/høyre for forrige" }
   },
 
   "målmelding": {
@@ -19,7 +21,12 @@
       { "id": "våpen", "tekst": "Våpenstilling" }
     ],
     "retninger": [9, 10, 11, 12, 1, 2, 3],
-    "avstand": { "min": 50, "maks": 1200, "steg": 50, "standard": 300 }
+    "avstand": { "min": 50, "maks": 1200, "steg": 50, "standard": 300 },
+    "_skytter_merknad": "Ser skytteren et mål nær meldt retning/avstand, legger han seg på det med liten feil (avstandsfeil_andel i dybden, sidefeil_m til siden). Ellers bruker han meldt avstand med meldt_avstandsfeil_andel.",
+    "avstandsfeil_andel": 0.03,
+    "sidefeil_m": 1.5,
+    "meldt_avstandsfeil_andel": 0.06,
+    "neste_mål_maks_side_m": 30
   },
 
   "korreksjon": {
@@ -29,8 +36,14 @@
       { "id": "kort", "tekst": "Kort", "forklaring": "Nedslagene er for korte – skyt lenger unna" },
       { "id": "lang", "tekst": "Lang", "forklaring": "Nedslagene er for lange – skyt nærmere" }
     ],
-    "_steg_merknad": "Skytteren flytter 2–5 m fra forrige siktepunkt. Snur korreksjonen på samme akse (f.eks. høyre så venstre), sikter han midt mellom de to forrige.",
+    "_steg_merknad": "Venstre/høyre: skytteren flytter 2–5 m til siden (steg_meter). Kort/lang: han flytter nedslagene en andel av treffområdets lengde (dybde) – langt liggende på flat mark, kort fra overhøyde. Snur korreksjonen på samme akse (f.eks. høyre så venstre), sikter han midt mellom de to forrige.",
     "steg_meter": { "min": 2, "maks": 5 },
+    "dybde": {
+      "andel_av_treffområde": [0.3, 0.6],
+      "min_m": 5,
+      "maks_andel_av_avstand": 0.25,
+      "spredning_rad": 0.0015
+    },
     "midtpunkt_sannsynlighet": 0.85
   },
 
@@ -46,6 +59,10 @@
     "korreksjon": ["Korrigerer.", "Ok."],
     "på": ["Skyter."],
     "fare": ["Forstått!"],
-    "stans": ["Stanser."]
+    "stans": ["Stanser."],
+    "bekjempet": ["Mål bekjempet!", "Bekjempet."],
+    "mål_nede": ["Mål nede!", "Mål nede – stanser."],
+    "neste_mål": ["Sett!", "Neste mål sett."],
+    "hvor": ["HVOR?"]
   }
 }

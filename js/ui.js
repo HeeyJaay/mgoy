@@ -18,9 +18,10 @@ const lyd = new Lyd();
 const våpen = new Vapen({ perspektiv: () => terreng.perspektiv, lyd });
 const fiender = new Fiender({
   lyd,
-  påTreff: (_s, igjen) => {
+  påTreff: (soldat, igjen) => {
     leggTilLogg(formaterTid(performance.now() - buss.start), `Treff – soldat nede (${igjen} igjen)`, "fiende");
     oppdaterFiendeStatus();
+    skytter?.soldatFalt(soldat);
   },
 });
 
@@ -33,12 +34,21 @@ const tilstand = {
   mm: { retning: 12, avstand: doktrine.målmelding.avstand.standard, hva: doktrine.målmelding.måltyper[0].id },
   boble: null,          // {tekst, til}
   fiende: { antall: 4, linje: null, tegner: false }, // linje: {a:{x,z}, b:{x,z}} i meter på bakken
+  kikkert: { på: false, zoom: 4, cx: 0, cy: 0 },      // cx, cy = bildepunktet midt i kikkerten
 };
 
 // ---------------------------------------------------------------- canvas/visning
 const lerret = $("#scene");
 const g = lerret.getContext("2d");
-let vis = { s: 1, ox: 0, oy: 0, b: 0, h: 0 }; // bilde -> CSS-piksler
+const fit = { s: 1, ox: 0, oy: 0, b: 0, h: 0 }; // bilde -> CSS-piksler (hele bildet tilpasset lerretet)
+let vis = fit;                                   // gjeldende visning (= fit, eller forstørret i kikkert)
+const KIKKERT_ZOOM = [2, 4, 8, 12];
+const kikkertAktiv = () => tilstand.kikkert.på && tilstand.modus === "øv" && !!terreng.bilde;
+function oppdaterVis() {
+  if (!kikkertAktiv()) { vis = fit; return; }
+  const k = tilstand.kikkert, s = fit.s * k.zoom;
+  vis = { s, ox: fit.b / 2 - k.cx * s, oy: fit.h / 2 - k.cy * s, b: fit.b, h: fit.h };
+}
 let skitten = true;
 const tegnPåNytt = () => { skitten = true; };
 
@@ -48,19 +58,21 @@ function tilpassStørrelse() {
   lerret.width = Math.round(r.width * dpr);
   lerret.height = Math.round(r.height * dpr);
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  vis.b = r.width; vis.h = r.height;
+  fit.b = r.width; fit.h = r.height;
   if (terreng.bilde) {
     const { width: iw, height: ih } = terreng.bilde;
-    vis.s = Math.min(r.width / iw, r.height / ih);
-    vis.ox = (r.width - iw * vis.s) / 2;
-    vis.oy = (r.height - ih * vis.s) / 2;
+    fit.s = Math.min(r.width / iw, r.height / ih);
+    fit.ox = (r.width - iw * fit.s) / 2;
+    fit.oy = (r.height - ih * fit.s) / 2;
   }
+  oppdaterVis();
   tegnPåNytt();
 }
 new ResizeObserver(tilpassStørrelse).observe(lerret);
 
 const tilSkjerm = (x, y) => ({ x: vis.ox + x * vis.s, y: vis.oy + y * vis.s });
 const tilBildekoord = (ev) => {
+  oppdaterVis();
   const r = lerret.getBoundingClientRect();
   return { x: (ev.clientX - r.left - vis.ox) / vis.s, y: (ev.clientY - r.top - vis.oy) / vis.s };
 };
@@ -75,6 +87,7 @@ function løkke() {
 }
 
 function tegn() {
+  oppdaterVis();
   g.fillStyle = "#111";
   g.fillRect(0, 0, vis.b, vis.h);
   if (!terreng.bilde) {
@@ -102,10 +115,11 @@ function tegn() {
     if (fl && (tilstand.fiende.tegner || !fiender.soldater.length)) tegnStartlinje(v, fl.a, fl.b, tilstand.fiende.tegner);
     fiender.tegn(v);
     våpen.tegnScene(v);
-    våpen.tegnVåpen(v);
+    if (!kikkertAktiv()) våpen.tegnVåpen(v);
   }
   g.restore();
 
+  if (kikkertAktiv() && p.kalibrert) tegnKikkert(p);
   if (tilstand.boble) tegnBoble(tilstand.boble.tekst);
 }
 
@@ -187,13 +201,47 @@ function merkelapp(tekst, x, y, just = "left", str = 17) {
   g.fillStyle = "#fff"; g.fillText(tekst, x, y);
 }
 
+// Kikkert: rund ramme, sikteskala i streker (6400 per runde) og forstørrelse.
+function tegnKikkert(p) {
+  const cx = fit.b / 2, cy = fit.h / 2, r = Math.min(fit.b, fit.h) * 0.47;
+  g.save();
+  // Mørkt utenfor linsa, myk kant innenfor
+  g.fillStyle = "#050505";
+  g.beginPath(); g.rect(0, 0, fit.b, fit.h); g.arc(cx, cy, r, 0, Math.PI * 2, true); g.fill("evenodd");
+  const kant = g.createRadialGradient(cx, cy, r * 0.82, cx, cy, r);
+  kant.addColorStop(0, "rgba(0,0,0,0)"); kant.addColorStop(1, "rgba(0,0,0,.75)");
+  g.fillStyle = kant; g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.fill();
+  // Sikteskala: streker horisontalt og loddrett, merke hver 5., lang hver 10.
+  const pxPerStrek = p.f * vis.s * (2 * Math.PI / 6400);
+  g.strokeStyle = "rgba(0,0,0,.85)"; g.lineWidth = 1.2;
+  g.beginPath();
+  g.moveTo(cx - r, cy); g.lineTo(cx - 6, cy); g.moveTo(cx + 6, cy); g.lineTo(cx + r, cy);
+  g.moveTo(cx, cy + 6); g.lineTo(cx, cy + r * 0.6);
+  if (pxPerStrek * 5 > 6) {
+    for (let i = 5; i * pxPerStrek < r; i += 5) {
+      const l = i % 10 === 0 ? 9 : 5;
+      for (const sx of [-1, 1]) { g.moveTo(cx + sx * i * pxPerStrek, cy - l); g.lineTo(cx + sx * i * pxPerStrek, cy + l); }
+      if (i * pxPerStrek < r * 0.6) { g.moveTo(cx - l, cy + i * pxPerStrek); g.lineTo(cx + l, cy + i * pxPerStrek); }
+    }
+  }
+  g.stroke();
+  if (pxPerStrek * 10 > 18) {
+    g.fillStyle = "rgba(0,0,0,.85)"; g.font = "600 11px system-ui"; g.textAlign = "center"; g.textBaseline = "top";
+    for (let i = 10; i * pxPerStrek < r * 0.9; i += 10) for (const sx of [-1, 1]) g.fillText(String(i), cx + sx * i * pxPerStrek, cy + 11);
+  }
+  // Forstørrelse og avstand midt i kikkerten
+  const b = p.tilBakke(tilstand.kikkert.cx, tilstand.kikkert.cy);
+  merkelapp(`${tilstand.kikkert.zoom}×${b ? ` · ${Math.round(b.avstand / 10) * 10} m` : ""}`, cx, cy - r + 26, "center", 16);
+  g.restore();
+}
+
 // Skytteren ligger til høyre for nr. 2, utenfor bildet – boblen vises i høyre kant.
 function tegnBoble(tekst) {
   tekst = `Skytter: ${tekst}`;
   g.font = "700 20px system-ui"; g.textAlign = "center"; g.textBaseline = "middle";
   const b = g.measureText(tekst).width + 28, h = 40;
-  const høyreKant = Math.min(vis.b, vis.b - vis.ox) - 12;
-  const x = høyreKant - b / 2, y = Math.max(vis.oy, 0) + 34;
+  const høyreKant = Math.min(fit.b, fit.b - fit.ox) - 12;
+  const x = høyreKant - b / 2, y = Math.max(fit.oy, 0) + 34;
   g.fillStyle = "#fff"; g.strokeStyle = "#000"; g.lineWidth = 3;
   g.beginPath(); g.roundRect(x - b / 2, y - h / 2, b, h, 10); g.fill(); g.stroke();
   g.fillStyle = "#000"; g.fillText(tekst, x, y);
@@ -203,14 +251,18 @@ function tegnBoble(tekst) {
 let drar = false;
 lerret.addEventListener("pointerdown", (ev) => {
   if (!terreng.bilde) return;
-  if (tilstand.modus === "øv") { if (tilstand.fiende.tegner) startLinje(ev); return; }
+  if (tilstand.modus === "øv") {
+    if (tilstand.fiende.tegner) startLinje(ev);
+    else if (kikkertAktiv()) startPanorering(ev);
+    return;
+  }
   if (tilstand.modus !== "kalibrer") return;
   lerret.setPointerCapture(ev.pointerId);
   drar = true;
   håndterPeker(ev, true);
 });
-lerret.addEventListener("pointermove", (ev) => { if (drar) håndterPeker(ev, false); if (linjeDrar) flyttLinje(ev); });
-const slipp = () => { if (linjeDrar) { avsluttLinje(); return; } if (drar) { drar = false; terreng.perspektiv.lagre(terreng.bildeId); oppdaterKalStatus(); } };
+lerret.addEventListener("pointermove", (ev) => { if (drar) håndterPeker(ev, false); if (linjeDrar) flyttLinje(ev); if (panorering) panorer(ev); });
+const slipp = (ev) => { if (panorering) { avsluttPanorering(ev); return; } if (linjeDrar) { avsluttLinje(); return; } if (drar) { drar = false; terreng.perspektiv.lagre(terreng.bildeId); oppdaterKalStatus(); } };
 lerret.addEventListener("pointerup", slipp);
 lerret.addEventListener("pointercancel", slipp);
 
@@ -234,6 +286,64 @@ function håndterPeker(ev, første) {
   oppdaterKalStatus();
   tegnPåNytt();
 }
+
+// Kikkert: dra for å se rundt, trykk for å sentrere, musehjul for å zoome.
+let panorering = null;
+function settKikkertSenter(x, y) {
+  const b = terreng.bilde, k = tilstand.kikkert;
+  k.cx = Math.max(0, Math.min(b.width, x));
+  k.cy = Math.max(0, Math.min(b.height, y));
+  tegnPåNytt();
+}
+function startPanorering(ev) {
+  lerret.setPointerCapture(ev.pointerId);
+  panorering = { x: ev.clientX, y: ev.clientY, cx: tilstand.kikkert.cx, cy: tilstand.kikkert.cy, flyttet: false };
+}
+function panorer(ev) {
+  const dx = ev.clientX - panorering.x, dy = ev.clientY - panorering.y;
+  if (Math.hypot(dx, dy) > 6) panorering.flyttet = true;
+  if (panorering.flyttet) settKikkertSenter(panorering.cx - dx / vis.s, panorering.cy - dy / vis.s);
+}
+function avsluttPanorering(ev) {
+  if (!panorering.flyttet && ev) { const b = tilBildekoord(ev); settKikkertSenter(b.x, b.y); }
+  panorering = null;
+}
+lerret.addEventListener("wheel", (ev) => {
+  if (!kikkertAktiv()) return;
+  ev.preventDefault();
+  const k = tilstand.kikkert;
+  k.zoom = Math.max(2, Math.min(16, Math.round(k.zoom * (ev.deltaY < 0 ? 1.25 : 0.8) * 2) / 2));
+  oppdaterKikkertKnapper();
+  tegnPåNytt();
+}, { passive: false });
+
+function settKikkert(på) {
+  const k = tilstand.kikkert, p = terreng.perspektiv;
+  k.på = på;
+  if (på && p?.kalibrert) {
+    // Start der skytteren sikter, ellers midt i bildet litt under horisonten
+    const s = skytter?.sikte;
+    const q = s ? p.punkt(s.avstand * Math.sin(s.vinkel), 0, s.avstand * Math.cos(s.vinkel)) : null;
+    if (q) settKikkertSenter(q.x, q.y); else settKikkertSenter(p.xC, p.horisontY + (p.høyde - p.horisontY) * 0.15);
+  }
+  oppdaterKikkertKnapper();
+  if (på) visHint("Dra for å se rundt · trykk for å sentrere · hjul/knapp for zoom", 3500); else settHint();
+  tegnPåNytt();
+}
+function oppdaterKikkertKnapper() {
+  const k = tilstand.kikkert;
+  $("#kikkert").classList.toggle("aktiv", k.på);
+  $("#kikkert").textContent = k.på ? "🔭 Lukk kikkert" : "🔭 Kikkert";
+  $("#kikkert-zoom").hidden = !k.på;
+  $("#kikkert-zoom").textContent = `${k.zoom}×`;
+}
+$("#kikkert").addEventListener("click", () => settKikkert(!tilstand.kikkert.på));
+$("#kikkert-zoom").addEventListener("click", () => {
+  const k = tilstand.kikkert;
+  k.zoom = KIKKERT_ZOOM.find((z) => z > k.zoom) ?? KIKKERT_ZOOM[0];
+  oppdaterKikkertKnapper();
+  tegnPåNytt();
+});
 
 // Startlinje for fiender (Øv-modus): trykk og dra på bakken.
 let linjeDrar = false;
@@ -276,6 +386,7 @@ function settHint() {
     kontroll: "Trykk i bildet for å kontrollere avstand",
   };
   if (tilstand.modus === "øv" && tilstand.fiende.tegner) { visHint("Trykk og dra på bakken for å tegne startlinja"); return; }
+  if (kikkertAktiv()) { visHint(""); return; }
   visHint(tilstand.modus === "kalibrer" && terreng.bilde ? h[tilstand.kalSteg] : "");
 }
 
@@ -286,6 +397,7 @@ function settModus(m) {
   tilstand.modus = m;
   $$(".fane[data-modus]").forEach((f) => f.setAttribute("aria-selected", String(f.dataset.modus === m)));
   $$(".panel section").forEach((s) => s.classList.toggle("aktiv", s.dataset.panel === m));
+  $("#sceneknapper").hidden = m !== "øv";
   oppdaterFaner();
   settHint();
   tegnPåNytt();
@@ -415,11 +527,28 @@ settMmAvstand(tilstand.mm.avstand);
 $("#mm-send").addEventListener("click", () =>
   buss.send({ type: "målmelding", hva: tilstand.mm.hva, retning: tilstand.mm.retning, avstand: tilstand.mm.avstand }));
 
+// «Neste mål» er en tostegskommando: trykk «Neste mål», deretter Venstre/Høyre.
+let nesteMålVæpnet = false;
+function settNesteMål(på) {
+  nesteMålVæpnet = på;
+  $("#neste-mål").classList.toggle("aktiv", på);
+  $("#neste-mål").textContent = på ? "Neste mål → velg Venstre/Høyre" : "Neste mål";
+}
 for (const r of doktrine.korreksjon.retninger) {
-  const b = knapp(r.tekst, () => buss.send({ type: "korreksjon", retning: r.id }));
+  const b = knapp(r.tekst, () => {
+    if (nesteMålVæpnet && (r.id === "venstre" || r.id === "høyre")) {
+      settNesteMål(false);
+      buss.send({ type: "neste_mål", retning: r.id });
+      return;
+    }
+    settNesteMål(false);
+    buss.send({ type: "korreksjon", retning: r.id });
+  });
   b.style.gridArea = r.id; $("#korr").append(b);
 }
-$("#korr").append(knapp("PÅ", () => buss.send({ type: "på" }), "på"));
+$("#korr").append(knapp("PÅ", () => { settNesteMål(false); buss.send({ type: "på" }); }, "på"));
+$("#bekjempet").addEventListener("click", () => { settNesteMål(false); buss.send({ type: "bekjempet" }); });
+$("#neste-mål").addEventListener("click", () => settNesteMål(!nesteMålVæpnet));
 
 for (const f of doktrine.fareord) $("#fare").append(knapp(f.tekst.toUpperCase(), () => buss.send({ type: "fare", ord: f.id }), "fare"));
 $("#stans").addEventListener("click", () => buss.send({ type: "stans" }));
@@ -477,8 +606,9 @@ buss.på("*", (_k, post) => {
   leggTilLogg(l.tid, l.tekst, l.gyldig ? "" : "ugyldig");
 });
 
-new Skytter(buss, doktrine, {
+var skytter = new Skytter(buss, doktrine, {
   våpen,
+  fiender,
   påSvar: (tekst) => {
     leggTilLogg(formaterTid(performance.now() - buss.start), `Skytter: ${tekst}`, "svar");
     tilstand.boble = { tekst, til: performance.now() + 2500 };
@@ -508,7 +638,7 @@ oppdaterLydknapp();
 startForbedringer({ knapp: $("#forbedringer"), dialog: $("#fb-dialog") });
 
 // Eksponer for feilsøking og en senere talemodul (som kaller buss.send(..., "tale")).
-window.mgoy = { buss, terreng, doktrine, våpen, lyd, fiender };
+window.mgoy = { buss, terreng, doktrine, våpen, lyd, fiender, skytter };
 
 settModus("terreng");
 oppdaterFaner();
