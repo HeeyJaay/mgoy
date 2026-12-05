@@ -8,6 +8,7 @@ import { Vapen } from "./vapen.js";
 import { startForbedringer } from "./forbedringer.js";
 import { Fiender, tegnStartlinje } from "./fiender.js";
 import { lastVåpenmodell } from "./modell3d.js";
+import { Grunnpunkter } from "./grunnpunkter.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -15,8 +16,9 @@ const $$ = (s) => [...document.querySelectorAll(s)];
 const doktrine = await (await fetch("data/doktrine.json")).json();
 const buss = new Kommandobuss(doktrine);
 const terreng = new Terreng();
+const grunnpunkter = new Grunnpunkter();
 const lyd = new Lyd();
-const våpen = new Vapen({ perspektiv: () => terreng.perspektiv, lyd });
+const våpen = new Vapen({ perspektiv: () => terreng.perspektiv, lyd, underlag: (x, z) => terreng.bakkefarge(x, z) });
 lastVåpenmodell("assets/modeller/mg42/mg42").then((m) => { våpen.modell = m; tegnPåNytt(); });
 const fiender = new Fiender({
   lyd,
@@ -37,6 +39,10 @@ const tilstand = {
   boble: null,          // {tekst, til}
   fiende: { antall: 4, linje: null, tegner: false }, // linje: {a:{x,z}, b:{x,z}} i meter på bakken
   kikkert: { på: false, zoom: 4, cx: 0, cy: 0 },      // cx, cy = bildepunktet midt i kikkerten
+  // «Se rundt»: utsnittet følger musa (hodet). mål = der blikket er på vei, cx/cy = der det er nå.
+  blikk: { på: true, zoom: 1.5, cx: null, cy: null, målX: null, målY: null, hintVist: false },
+  hånd: null,           // pekehånd: {bx, by, t0, ned} (bildepunkt den peker mot)
+  gp: { valgt: null, klokke: 12, avstand: 100, pekt: null, vis: [], visTil: 0 }, // målangivelse fra grunnpunkt
 };
 
 // ---------------------------------------------------------------- canvas/visning
@@ -46,10 +52,26 @@ const fit = { s: 1, ox: 0, oy: 0, b: 0, h: 0 }; // bilde -> CSS-piksler (hele bi
 let vis = fit;                                   // gjeldende visning (= fit, eller forstørret i kikkert)
 const KIKKERT_ZOOM = [2, 4, 8, 12];
 const kikkertAktiv = () => tilstand.kikkert.på && tilstand.modus === "øv" && !!terreng.bilde;
+const blikkAktiv = () => tilstand.blikk.på && tilstand.modus === "øv" && !!terreng.bilde && !kikkertAktiv();
 function oppdaterVis() {
-  if (!kikkertAktiv()) { vis = fit; return; }
-  const k = tilstand.kikkert, s = fit.s * k.zoom;
-  vis = { s, ox: fit.b / 2 - k.cx * s, oy: fit.h / 2 - k.cy * s, b: fit.b, h: fit.h };
+  if (kikkertAktiv()) {
+    const k = tilstand.kikkert, s = fit.s * k.zoom;
+    vis = { s, ox: fit.b / 2 - k.cx * s, oy: fit.h / 2 - k.cy * s, b: fit.b, h: fit.h };
+  } else if (blikkAktiv()) {
+    const bl = tilstand.blikk, s = fit.s * bl.zoom;
+    if (bl.cx === null) { bl.cx = bl.målX = terreng.bilde.width / 2; bl.cy = bl.målY = terreng.bilde.height / 2; }
+    const c = begrensBlikk(bl.cx, bl.cy, s);
+    vis = { s, ox: fit.b / 2 - c.x * s, oy: fit.h / 2 - c.y * s, b: fit.b, h: fit.h };
+  } else vis = fit;
+}
+/** Hold blikkets senter slik at utsnittet ikke går utenfor bildet. */
+function begrensBlikk(cx, cy, s) {
+  const { width: B, height: H } = terreng.bilde;
+  const hx = fit.b / 2 / s, hy = fit.h / 2 / s;
+  return {
+    x: B <= 2 * hx ? B / 2 : Math.max(hx, Math.min(B - hx, cx)),
+    y: H <= 2 * hy ? H / 2 : Math.max(hy, Math.min(H - hy, cy)),
+  };
 }
 let skitten = true;
 const tegnPåNytt = () => { skitten = true; };
@@ -83,7 +105,19 @@ function løkke() {
   const nå = performance.now();
   if (våpen.oppdater(nå)) skitten = true;
   if (fiender.oppdater(nå, våpen.skudd)) skitten = true;
+  if (fiender.soldater.length && nå - (løkke.statusT ?? 0) > 500) { løkke.statusT = nå; oppdaterFiendeStatus(); }
   if (tilstand.boble && performance.now() > tilstand.boble.til) { tilstand.boble = null; skitten = true; }
+  if (blikkAktiv()) {
+    // Hodet glir mot der musa peker
+    const bl = tilstand.blikk, dx = bl.målX - bl.cx, dy = bl.målY - bl.cy;
+    if (Math.abs(dx) > 0.3 || Math.abs(dy) > 0.3) { bl.cx += dx * 0.14; bl.cy += dy * 0.14; skitten = true; }
+  }
+  if (tilstand.hånd) {
+    skitten = true;
+    if (!tilstand.hånd.ned && nå - tilstand.hånd.t0 > HÅND_HOLD_MS) tilstand.hånd.ned = nå;
+    if (tilstand.hånd.ned && nå - tilstand.hånd.ned > HÅND_MS) tilstand.hånd = null;
+  }
+  if (tilstand.gp.vis.length && nå > tilstand.gp.visTil) { tilstand.gp.vis = []; skitten = true; }
   if (skitten) { skitten = false; tegn(); }
   requestAnimationFrame(løkke);
 }
@@ -110,6 +144,7 @@ function tegn() {
     tegnHorisont(p);
     if (p.ref) tegnRefpunkt(p);
     if (tilstand.kalSteg === "kontroll" && tilstand.testpunkt) tegnTestpunkt(p);
+    if (tilstand.kalSteg === "grunnpunkter" && p.kalibrert) tegnGrunnpunkter(p, grunnpunkter.liste, null);
   }
   if (tilstand.modus === "øv" && p.kalibrert) {
     const v = { g, p, tilSkjerm, s: vis.s, nå: performance.now() };
@@ -118,8 +153,10 @@ function tegn() {
     fiender.tegn(v);
     våpen.tegnScene(v);
     if (!kikkertAktiv()) våpen.tegnVåpen(v);
+    if (tilstand.gp.vis.length) tegnGrunnpunkter(p, tilstand.gp.vis.map((id) => grunnpunkter.finn(id)).filter(Boolean), tilstand.gp.valgt);
   }
   g.restore();
+  if (tilstand.hånd && tilstand.modus === "øv" && !kikkertAktiv()) tegnHånd(tilstand.hånd);
 
   if (kikkertAktiv() && p.kalibrert) tegnKikkert(p);
   if (tilstand.boble) tegnBoble(tilstand.boble.tekst);
@@ -237,6 +274,83 @@ function tegnKikkert(p) {
   g.restore();
 }
 
+// Grunnpunkter: markør og navn. valgt = id som framheves.
+function tegnGrunnpunkter(p, liste, valgt) {
+  for (const gp of liste) {
+    const b = grunnpunkter.bildepunkt(gp, p), q = tilSkjerm(b.x, b.y);
+    const er = gp.id === valgt;
+    g.lineWidth = 4; g.strokeStyle = "#000";
+    g.beginPath(); g.moveTo(q.x, q.y); g.lineTo(q.x, q.y - 26); g.stroke();
+    g.lineWidth = 2; g.strokeStyle = er ? "#ffd400" : "#fff";
+    g.beginPath(); g.moveTo(q.x, q.y); g.lineTo(q.x, q.y - 26); g.stroke();
+    g.fillStyle = er ? "#ffd400" : "#fff"; g.strokeStyle = "#000"; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(q.x, q.y - 26); g.lineTo(q.x + 14, q.y - 21); g.lineTo(q.x, q.y - 16); g.closePath(); g.fill(); g.stroke();
+    g.beginPath(); g.arc(q.x, q.y, 4, 0, Math.PI * 2); g.fill(); g.stroke();
+    merkelapp(gp.navn, q.x + 18, q.y - 14, "left", 15);
+  }
+}
+
+// Pekehånd: nr. 2s høyre arm kommer inn nederst og peker med flat, loddrett hånd
+// (tommel opp, lillefinger ned) mot punktet. Animeres ut og inn.
+const HÅND_UT_MS = 260, HÅND_MS = 320, HÅND_HOLD_MS = 4000;
+function tegnHånd(h) {
+  const nå = performance.now();
+  let ext = Math.min(1, (nå - h.t0) / HÅND_UT_MS);
+  if (h.ned) ext = Math.max(0, 1 - (nå - h.ned) / HÅND_MS);
+  ext = ext * ext * (3 - 2 * ext);
+  if (ext <= 0) return;
+  const W = fit.b, H = fit.h, U = Math.min(W, H);
+  const T = tilSkjerm(h.bx, h.by);
+  const S = { x: W * 0.7, y: H + U * 0.12 };                   // skulderen, under bildekanten
+  let dx = T.x - S.x, dy = T.y - S.y;
+  const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
+  let vx = dy, vy = -dx; if (vy > 0) { vx = -vx; vy = -vy; }  // «opp» på tvers av armen
+  const L = Math.min(l * 0.8, U * 1.0) * ext;                  // armlengde (til fingertuppene)
+  const hl = U * 0.17, hp = U * 0.082;                         // håndas lengde og høyde
+  const P = (u, v, o = S) => [o.x + dx * u + vx * v, o.y + dy * u + vy * v];
+  const vrist = { x: S.x + dx * (L - hl), y: S.y + dy * (L - hl) };
+  g.save();
+  g.lineJoin = "round";
+  // Erme (kamuflasje) som smalner mot vristen
+  const w0 = U * 0.12, w1 = U * 0.058;
+  const erme = [P(0, w0), P(L - hl, w1), P(L - hl, -w1), P(0, -w0)];
+  const gr = g.createLinearGradient(...P(0, w0), ...P(0, -w0));
+  gr.addColorStop(0, "#66704a"); gr.addColorStop(0.5, "#4f5a37"); gr.addColorStop(1, "#343c24");
+  g.fillStyle = gr; g.strokeStyle = "#1c2114"; g.lineWidth = 2;
+  g.beginPath(); erme.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fill(); g.stroke();
+  // Kamuflasjeflekker
+  g.save(); g.clip();
+  g.fillStyle = "rgba(40,48,28,.55)";
+  for (let i = 0; i < 9; i++) {
+    const [x, y] = P((L - hl) * ((i * 0.37) % 1), (((i * 0.61) % 1) - 0.5) * w0 * 1.4);
+    g.beginPath(); g.ellipse(x, y, U * 0.03, U * 0.014, Math.atan2(dy, dx), 0, Math.PI * 2); g.fill();
+  }
+  g.restore();
+  // Mansjett
+  g.fillStyle = "#3a4229";
+  g.beginPath(); [P(-U * 0.012, w1 * 1.08, vrist), P(U * 0.01, w1 * 1.02, vrist), P(U * 0.01, -w1 * 1.02, vrist), P(-U * 0.012, -w1 * 1.08, vrist)]
+    .forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fill(); g.stroke();
+  // Hånda sett fra siden: flat og loddrett, fingrene strakt mot målet, tommelen øverst
+  const hånd = [
+    [0, hp * 0.46], [hl * 0.42, hp * 0.5], [hl * 0.97, hp * 0.3], [hl, hp * 0.16],
+    [hl * 0.96, hp * 0.02], [hl * 0.88, -hp * 0.3], [hl * 0.8, -hp * 0.46], [hl * 0.45, -hp * 0.55], [0, -hp * 0.5],
+  ].map(([u, v]) => P(u, v, vrist));
+  const hg = g.createLinearGradient(...P(0, hp * 0.5, vrist), ...P(0, -hp * 0.55, vrist));
+  hg.addColorStop(0, "#e0b08a"); hg.addColorStop(0.6, "#c99470"); hg.addColorStop(1, "#9c6e4f");
+  g.fillStyle = hg; g.strokeStyle = "#5c3d2a"; g.lineWidth = 1.6;
+  g.beginPath(); hånd.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fill(); g.stroke();
+  // Fingerskiller
+  g.strokeStyle = "rgba(92,61,42,.55)"; g.lineWidth = 1.2;
+  for (const v of [0.18, -0.12, -0.32]) {
+    g.beginPath(); g.moveTo(...P(hl * 0.5, hp * v, vrist)); g.lineTo(...P(hl * (0.9 - Math.abs(v) * 0.2), hp * v * 0.9, vrist)); g.stroke();
+  }
+  // Tommel langs oversiden
+  const tommel = [P(hl * 0.08, hp * 0.44, vrist), P(hl * 0.3, hp * 0.66, vrist), P(hl * 0.56, hp * 0.62, vrist), P(hl * 0.5, hp * 0.48, vrist)];
+  g.fillStyle = "#d6a47e"; g.strokeStyle = "#5c3d2a"; g.lineWidth = 1.6;
+  g.beginPath(); tommel.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fill(); g.stroke();
+  g.restore();
+}
+
 // Skytteren ligger til høyre for nr. 2, utenfor bildet – boblen vises i høyre kant.
 function tegnBoble(tekst) {
   tekst = `Skytter: ${tekst}`;
@@ -256,6 +370,7 @@ lerret.addEventListener("pointerdown", (ev) => {
   if (tilstand.modus === "øv") {
     if (tilstand.fiende.tegner) startLinje(ev);
     else if (kikkertAktiv()) startPanorering(ev);
+    else startBlikk(ev);
     return;
   }
   if (tilstand.modus !== "kalibrer") return;
@@ -263,8 +378,14 @@ lerret.addEventListener("pointerdown", (ev) => {
   drar = true;
   håndterPeker(ev, true);
 });
-lerret.addEventListener("pointermove", (ev) => { if (drar) håndterPeker(ev, false); if (linjeDrar) flyttLinje(ev); if (panorering) panorer(ev); });
-const slipp = (ev) => { if (panorering) { avsluttPanorering(ev); return; } if (linjeDrar) { avsluttLinje(); return; } if (drar) { drar = false; terreng.perspektiv.lagre(terreng.bildeId); oppdaterKalStatus(); } };
+lerret.addEventListener("pointermove", (ev) => {
+  if (drar) håndterPeker(ev, false);
+  if (linjeDrar) flyttLinje(ev);
+  if (panorering) panorer(ev);
+  if (blikkDra) draBlikk(ev);
+  else if (ev.pointerType === "mouse" && !ev.buttons) følgMus(ev);
+});
+const slipp = (ev) => { if (blikkDra) { avsluttBlikk(ev); return; } if (panorering) { avsluttPanorering(ev); return; } if (linjeDrar) { avsluttLinje(); return; } if (drar) { drar = false; terreng.perspektiv.lagre(terreng.bildeId); oppdaterKalStatus(); } };
 lerret.addEventListener("pointerup", slipp);
 lerret.addEventListener("pointercancel", slipp);
 
@@ -284,8 +405,69 @@ function håndterPeker(ev, første) {
     case "kontroll":
       tilstand.testpunkt = b;
       break;
+    case "grunnpunkter": {
+      if (!første) return;
+      if (b.y <= p.horisontY + 2) { visHint("Trykk på foten av gjenstanden (under horisonten)", 1800); return; }
+      const felt = $("#gp-navn");
+      const navn = felt.value.trim() || `Grunnpunkt ${grunnpunkter.liste.length + 1}`;
+      grunnpunkter.leggTil(navn, b.x, b.y, p);
+      felt.value = "";
+      visGrunnpunktliste(); visGrunnpunktvalg();
+      visHint(`«${navn}» lagt til`, 1500);
+      break;
+    }
   }
   oppdaterKalStatus();
+  tegnPåNytt();
+}
+
+// «Se rundt» (Øv): blikket følger musa; på berøringsskjerm drar man. Et klikk/trykk uten å dra peker
+// med flat hånd mot punktet («Så i lendet»).
+let blikkDra = null;
+function følgMus(ev) {
+  if (!blikkAktiv()) return;
+  const r = lerret.getBoundingClientRect(), bl = tilstand.blikk, s = fit.s * bl.zoom;
+  const fx = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)), fy = Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height));
+  const { width: B, height: H } = terreng.bilde, hx = fit.b / 2 / s, hy = fit.h / 2 / s;
+  bl.målX = B > 2 * hx ? hx + fx * (B - 2 * hx) : B / 2;
+  bl.målY = H > 2 * hy ? hy + fy * (H - 2 * hy) : H / 2;
+}
+function startBlikk(ev) {
+  lerret.setPointerCapture(ev.pointerId);
+  const bl = tilstand.blikk;
+  blikkDra = { x: ev.clientX, y: ev.clientY, cx: bl.cx, cy: bl.cy, flyttet: false, mus: ev.pointerType === "mouse" };
+}
+function draBlikk(ev) {
+  const dx = ev.clientX - blikkDra.x, dy = ev.clientY - blikkDra.y;
+  if (Math.hypot(dx, dy) > 8) blikkDra.flyttet = true;
+  if (blikkDra.flyttet && blikkAktiv() && !blikkDra.mus) {
+    const bl = tilstand.blikk, s = fit.s * bl.zoom;
+    const c = begrensBlikk(blikkDra.cx - dx / s, blikkDra.cy - dy / s, s);
+    bl.cx = bl.målX = c.x; bl.cy = bl.målY = c.y;
+    tegnPåNytt();
+  }
+}
+function avsluttBlikk(ev) {
+  const flyttet = blikkDra.flyttet;
+  blikkDra = null;
+  if (!flyttet) pek(tilBildekoord(ev));
+}
+
+/** Pek med flat hånd mot bildepunktet b og si «Så i lendet». */
+function pek(b) {
+  const p = terreng.perspektiv;
+  if (!p?.kalibrert) return;
+  const nå = performance.now();
+  tilstand.hånd = { bx: b.x, by: b.y, t0: nå, ned: null };
+  const vinkel = Math.atan((b.x - p.xC) / p.f);
+  const bakke = p.tilBakke(b.x, b.y);
+  buss.send({ type: "så_i_lendet", vinkel: +vinkel.toFixed(4), ...(bakke ? { avstand: Math.round(bakke.avstand) } : {}) });
+  // Foreslå grunnpunktene nærmest der vi pekte
+  tilstand.gp.pekt = { x: b.x, y: b.y };
+  visGrunnpunktvalg();
+  const nære = grunnpunkter.nærmest(b.x, b.y, p).slice(0, 3).map((n) => n.gp.id);
+  tilstand.gp.vis = nære; tilstand.gp.visTil = nå + HÅND_HOLD_MS;
+  $("#gp-seksjon")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   tegnPåNytt();
 }
 
@@ -311,6 +493,14 @@ function avsluttPanorering(ev) {
   panorering = null;
 }
 lerret.addEventListener("wheel", (ev) => {
+  if (blikkAktiv()) {
+    ev.preventDefault();
+    const bl = tilstand.blikk;
+    bl.zoom = Math.max(1, Math.min(3, +(bl.zoom * (ev.deltaY < 0 ? 1.15 : 0.87)).toFixed(2)));
+    følgMus(ev);
+    tegnPåNytt();
+    return;
+  }
   if (!kikkertAktiv()) return;
   ev.preventDefault();
   const k = tilstand.kikkert;
@@ -386,6 +576,7 @@ function settHint() {
     horisont: "Dra for å plassere horisontlinja",
     ref: "Trykk på et punkt med kjent avstand",
     kontroll: "Trykk i bildet for å kontrollere avstand",
+    grunnpunkter: "Skriv navn og trykk på foten av gjenstanden",
   };
   if (tilstand.modus === "øv" && tilstand.fiende.tegner) { visHint("Trykk og dra på bakken for å tegne startlinja"); return; }
   if (kikkertAktiv()) { visHint(""); return; }
@@ -400,12 +591,16 @@ function settModus(m) {
   $$(".fane[data-modus]").forEach((f) => f.setAttribute("aria-selected", String(f.dataset.modus === m)));
   $$(".panel section").forEach((s) => s.classList.toggle("aktiv", s.dataset.panel === m));
   $("#sceneknapper").hidden = m !== "øv";
+  if (m === "øv" && tilstand.blikk.på && !tilstand.blikk.hintVist) {
+    tilstand.blikk.hintVist = true;
+    setTimeout(() => visHint("Beveg musa for å se rundt · klikk i bildet for å peke («Så i lendet»)", 4000), 0);
+  }
   oppdaterFaner();
   settHint();
   tegnPåNytt();
 }
 function settKalSteg(steg) {
-  if (steg === "kontroll" && !terreng.perspektiv.kalibrert) { visHint("Sett referansepunkt først", 1800); steg = "ref"; }
+  if ((steg === "kontroll" || steg === "grunnpunkter") && !terreng.perspektiv.kalibrert) { visHint("Sett referansepunkt først", 1800); steg = "ref"; }
   tilstand.kalSteg = steg;
   $$("[data-steg]").forEach((b) => b.classList.toggle("valgt", b.dataset.steg === steg));
   $$("[data-stegpanel]").forEach((p) => p.classList.toggle("aktiv", p.dataset.stegpanel === steg));
@@ -425,6 +620,11 @@ $$("[data-modus-gå]").forEach((b) => b.addEventListener("click", () => settModu
 // ---------------------------------------------------------------- terreng-panel
 function nyttTerreng() {
   tilstand.testpunkt = null;
+  Object.assign(tilstand.blikk, { cx: null, cy: null, målX: null, målY: null });
+  Object.assign(tilstand.gp, { valgt: null, pekt: null, vis: [] });
+  tilstand.hånd = null;
+  grunnpunkter.last(terreng.bildeId, terreng.standardGrunnpunkter ?? []);
+  visGrunnpunktliste(); visGrunnpunktvalg();
   tilpassStørrelse();
   synkKalKontroller();
   oppdaterKalStatus();
@@ -529,31 +729,134 @@ settMmAvstand(tilstand.mm.avstand);
 $("#mm-send").addEventListener("click", () =>
   buss.send({ type: "målmelding", hva: tilstand.mm.hva, retning: tilstand.mm.retning, avstand: tilstand.mm.avstand }));
 
-// «Neste mål» er en tostegskommando: trykk «Neste mål», deretter Venstre/Høyre.
-let nesteMålVæpnet = false;
+// «Neste mål» og «Mye» er tostegskommandoer: trykk dem først, deretter en retning i korset.
+let nesteMålVæpnet = false, myeVæpnet = false;
 function settNesteMål(på) {
   nesteMålVæpnet = på;
+  if (på) settMye(false);
   $("#neste-mål").classList.toggle("aktiv", på);
   $("#neste-mål").textContent = på ? "Neste mål → velg Venstre/Høyre" : "Neste mål";
 }
+function settMye(på) {
+  myeVæpnet = på;
+  if (på && nesteMålVæpnet) settNesteMål(false);
+  $("#mye").classList.toggle("aktiv", på);
+  $("#mye").textContent = på ? "Mye → velg retning" : "Mye …";
+}
+const nullstillTosteg = () => { settNesteMål(false); settMye(false); };
 for (const r of doktrine.korreksjon.retninger) {
   const b = knapp(r.tekst, () => {
     if (nesteMålVæpnet && (r.id === "venstre" || r.id === "høyre")) {
-      settNesteMål(false);
+      nullstillTosteg();
       buss.send({ type: "neste_mål", retning: r.id });
       return;
     }
-    settNesteMål(false);
-    buss.send({ type: "korreksjon", retning: r.id });
+    const mye = myeVæpnet;
+    nullstillTosteg();
+    buss.send(mye ? { type: "korreksjon", retning: r.id, mye: true } : { type: "korreksjon", retning: r.id });
   });
   b.style.gridArea = r.id; $("#korr").append(b);
 }
-$("#korr").append(knapp("PÅ", () => { settNesteMål(false); buss.send({ type: "på" }); }, "på"));
-$("#bekjempet").addEventListener("click", () => { settNesteMål(false); buss.send({ type: "bekjempet" }); });
+$("#korr").append(knapp("PÅ", () => { nullstillTosteg(); buss.send({ type: "på" }); }, "på"));
+$("#bekjempet").addEventListener("click", () => { nullstillTosteg(); buss.send({ type: "bekjempet" }); });
 $("#neste-mål").addEventListener("click", () => settNesteMål(!nesteMålVæpnet));
+$("#mye").addEventListener("click", () => settMye(!myeVæpnet));
+$("#sveip").addEventListener("click", () => { nullstillTosteg(); buss.send({ type: "sveip" }); });
 
 for (const f of doktrine.fareord) $("#fare").append(knapp(f.tekst.toUpperCase(), () => buss.send({ type: "fare", ord: f.id }), "fare"));
 $("#stans").addEventListener("click", () => buss.send({ type: "stans" }));
+
+// ---------------------------------------------------------------- grunnpunkter
+function visGrunnpunktliste() {
+  const ol = $("#gp-liste");
+  ol.replaceChildren();
+  if (!grunnpunkter.liste.length) {
+    const li = document.createElement("li"); li.className = "tom"; li.textContent = "Ingen grunnpunkter ennå."; ol.append(li);
+  }
+  const p = terreng.perspektiv;
+  for (const gp of grunnpunkter.liste) {
+    const li = document.createElement("li");
+    const navn = document.createElement("span");
+    const b = p?.kalibrert ? grunnpunkter.bakke(gp, p) : null;
+    navn.textContent = gp.navn + (b ? ` · ${Math.round(b.z / 10) * 10} m` : "");
+    li.append(navn, knapp("Slett", () => { grunnpunkter.fjern(gp.id); visGrunnpunktliste(); visGrunnpunktvalg(); tegnPåNytt(); }, "liten"));
+    ol.append(li);
+  }
+}
+
+/** Knapper for å velge grunnpunkt i Øv – nærmest der man pekte først. */
+function visGrunnpunktvalg() {
+  const el = $("#gp-valg"), p = terreng.perspektiv, gpT = tilstand.gp;
+  el.replaceChildren();
+  if (!p?.kalibrert) return;
+  const liste = gpT.pekt ? grunnpunkter.nærmest(gpT.pekt.x, gpT.pekt.y, p).map((n) => n.gp) : grunnpunkter.liste;
+  for (const gp of liste) {
+    const b = grunnpunkter.bakke(gp, p);
+    const k = knapp(gp.navn, () => velgGrunnpunkt(gp.id));
+    const a = document.createElement("span"); a.className = "avst"; a.textContent = b ? `${Math.round(b.z / 10) * 10} m` : "";
+    k.append(a);
+    k.dataset.v = gp.id;
+    k.classList.toggle("valgt", gp.id === gpT.valgt);
+    el.append(k);
+  }
+  if (!liste.length) {
+    const i = document.createElement("p"); i.className = "info"; i.textContent = "Ingen grunnpunkter – legg dem inn under Kalibrer ④, eller pek og legg til her.";
+    el.append(i);
+  }
+  $("#gp-nytt").hidden = !gpT.pekt;
+}
+
+function velgGrunnpunkt(id) {
+  const gp = grunnpunkter.finn(id), p = terreng.perspektiv;
+  if (!gp || !p?.kalibrert) return;
+  const b = grunnpunkter.bakke(gp, p);
+  if (!b) { visHint("Grunnpunktet ligger over horisonten – flytt det under Kalibrer ④", 2500); return; }
+  tilstand.gp.valgt = id;
+  velg("#gp-valg", id);
+  buss.send({ type: "grunnpunkt", navn: gp.navn, x: +b.x.toFixed(1), z: +b.z.toFixed(1) });
+  tilstand.gp.vis = [id]; tilstand.gp.visTil = performance.now() + 2500;
+  tegnPåNytt();
+}
+
+for (const kl of [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) {
+  const b = knapp(String(kl), () => { tilstand.gp.klokke = kl; velg("#gp-klokke", kl); });
+  b.dataset.v = kl; $("#gp-klokke").append(b);
+}
+velg("#gp-klokke", tilstand.gp.klokke);
+for (const a of doktrine.grunnpunkt.avstander) {
+  const b = knapp(`${a} m`, () => { tilstand.gp.avstand = a; velg("#gp-avstand", a); });
+  b.dataset.v = a; $("#gp-avstand").append(b);
+}
+velg("#gp-avstand", tilstand.gp.avstand);
+
+$("#gp-meld").addEventListener("click", () => {
+  const gp = grunnpunkter.finn(tilstand.gp.valgt), p = terreng.perspektiv;
+  if (!gp) { visHint("Velg et grunnpunkt først (klikk i bildet for å peke)", 2200); return; }
+  const b = grunnpunkter.bakke(gp, p);
+  buss.send({ type: "gp_mål", grunnpunkt: gp.navn, klokke: tilstand.gp.klokke, avstand: tilstand.gp.avstand,
+    hva: tilstand.mm.hva, x: +b.x.toFixed(1), z: +b.z.toFixed(1) });
+});
+function nyttGrunnpunktHer() {
+  const pt = tilstand.gp.pekt, p = terreng.perspektiv, felt = $("#gp-nytt-navn");
+  const navn = felt.value.trim();
+  if (!pt) return;
+  if (!navn) { felt.focus(); visHint("Skriv navnet på det du pekte på", 1800); return; }
+  if (pt.y <= p.horisontY + 2) { visHint("Du pekte over horisonten – pek på foten av gjenstanden", 2200); return; }
+  const gp = grunnpunkter.leggTil(navn, pt.x, pt.y, p);
+  felt.value = "";
+  visGrunnpunktliste(); visGrunnpunktvalg();
+  velgGrunnpunkt(gp.id);
+}
+$("#gp-nytt-legg").addEventListener("click", nyttGrunnpunktHer);
+$("#gp-nytt-navn").addEventListener("keydown", (e) => { if (e.key === "Enter") nyttGrunnpunktHer(); });
+
+$("#se-rundt").addEventListener("click", () => {
+  const bl = tilstand.blikk;
+  bl.på = !bl.på;
+  $("#se-rundt").classList.toggle("aktiv", bl.på);
+  if (bl.på) visHint("Beveg musa for å se rundt · klikk i bildet for å peke", 2500);
+  tegnPåNytt();
+});
 
 // ---------------------------------------------------------------- fiender
 function settTegnFiendelinje(på) {
@@ -571,7 +874,8 @@ function settFiendeAntall(n) {
 function oppdaterFiendeStatus() {
   const el = $("#fi-status");
   el.hidden = !fiender.soldater.length;
-  el.textContent = `Fiender: ${fiender.antallLevende} i live · ${fiender.antallTruffet} truffet`;
+  const nede = fiender.antallHoldtNede();
+  el.textContent = `Fiender: ${fiender.antallLevende} i live · ${fiender.antallTruffet} truffet` + (nede ? ` · ${nede} holdt nede` : "");
 }
 $("#fi-tegn").addEventListener("click", () => settTegnFiendelinje(!tilstand.fiende.tegner));
 $("#fi-minus").addEventListener("click", () => settFiendeAntall(tilstand.fiende.antall - 1));

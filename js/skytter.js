@@ -14,6 +14,12 @@
 //   bekjempet   -> «Mål bekjempet!», stanser ilden
 //   neste_mål   -> skifter til nærmeste stående soldat til venstre/høyre for forrige mål.
 //                  Ingen innen rimelig avstand (neste_mål_maks_side_m) -> «HVOR?»
+//   «mye» + korr-> større steg (15–25 m til siden, 2,5× i dybden), ingen midtpunkt-gaffel
+//   sveip       -> én lang byge som føres sideveis over målene rundt siktepunktet
+//   så_i_lendet -> nr. 2 peker med flat hånd: skytteren svinger våpenet dit og svarer «Følger.»
+//   grunnpunkt  -> legger våpenet på grunnpunktet, «Sett grunnpunkt.»
+//   gp_mål      -> mål angitt fra grunnpunkt (klokke + avstand fra grunnpunktet): leter der,
+//                  «Sett!» + innskytingssalve hvis han ser målet, ellers «Ser ikke målet!»
 //   stans/fare  -> stanser ilden
 //
 // Ser skytteren virkelige mål (fiender), legger han seg på målet nærmest meldt retning og avstand
@@ -85,7 +91,7 @@ export class Skytter {
       case "korreksjon": {
         if (!this.sikte) { this.svar("målmelding_ikke_sett", rand(400, 700)); return; }
         this.stoppIld();
-        this.korriger(k.retning);
+        this.korriger(k.retning, !!k.mye);
         this.tilstand = "har_mål";
         this.svar("korreksjon", rand(300, 600));
         this.etter(rand(900, 1400), () => this.salve());
@@ -98,6 +104,56 @@ export class Skytter {
         this.virkningssalver = 0;
         this.svar("på", rand(300, 500));
         this.etter(rand(500, 800), () => this.salve());
+        break;
+      }
+      case "sveip": {
+        if (!this.sikte) { this.svar("målmelding_ikke_sett", rand(400, 700)); return; }
+        this.stoppIld();
+        this.tilstand = "har_mål";
+        this.svar("sveip", rand(300, 500));
+        this.etter(rand(600, 900), () => this.sveip());
+        break;
+      }
+      case "så_i_lendet": {
+        // Svinger våpenet i pekeretningen (mot pekt bakkepunkt, ellers 300 m) uten å skyte
+        const d = k.avstand ?? 300;
+        this.lendet = { vinkel: k.vinkel, avstand: d };
+        this.våpen?.legg({ x: d * Math.sin(k.vinkel), z: d * Math.cos(k.vinkel) });
+        this.svar("så_i_lendet", rand(300, 600));
+        break;
+      }
+      case "grunnpunkt": {
+        this.grunnpunkt = { navn: k.navn, x: k.x, z: k.z };
+        this.våpen?.legg({ x: k.x, z: k.z });
+        this.svar("grunnpunkt", rand(500, 900));
+        break;
+      }
+      case "gp_mål": {
+        this.stoppIld();
+        const gp = k.x !== undefined ? { x: k.x, z: k.z } : this.grunnpunkt;
+        if (!gp) { this.svar("grunnpunkt_ikke_sett", rand(400, 700)); break; }
+        const mål = fraGrunnpunkt(gp, k.klokke, k.avstand);
+        const D = Math.hypot(mål.x, mål.z);
+        const gd = this.doktrine.grunnpunkt;
+        const radius = Math.max(gd.søkeradius_m, gd.søkeradius_andel * k.avstand, 0.04 * D);
+        let soldat = null, best = Infinity;
+        for (const s of this.levendeMål()) {
+          const dd = Math.hypot(s.x - mål.x, s.z - mål.z);
+          if (dd < radius && dd < best) { soldat = s; best = dd; }
+        }
+        this.nullstillGaffel();
+        this.tilstand = "har_mål";
+        if (soldat) {
+          this.leggPå(soldat);
+          this.svar("målmelding", rand(700, 1100));
+          this.etter(rand(1800, 2600), () => this.salve());
+        } else {
+          // Legger våpenet dit han ble vist, men ser ingenting å skyte på
+          this.mål = null;
+          this.sikte = { avstand: Math.max(MIN_AVSTAND, D), vinkel: Math.atan2(mål.x, mål.z) };
+          this.våpen?.legg(mål);
+          this.svar("målmelding_ikke_sett", rand(800, 1200));
+        }
         break;
       }
       case "stans":
@@ -123,6 +179,29 @@ export class Skytter {
     } else if (virkning) {
       this.tilstand = "har_mål";
     }
+  }
+
+  /**
+   * Sveip: én lang byge ført sideveis. Ser skytteren flere mål rundt siktepunktet, dekker han dem
+   * (med margin); ellers sveiper han ±min_halvbredde_m.
+   */
+  sveip() {
+    if (!this.sikte || !this.våpen) return;
+    const sv = this.doktrine.sveip, { avstand: D, vinkel } = this.sikte;
+    const sider = this.levendeMål()
+      .map((s) => ({ side: (Math.atan2(s.x, s.z) - vinkel) * D, dybde: Math.abs(s.avstand - D) }))
+      .filter((m) => Math.abs(m.side) <= sv.søk_side_m && m.dybde <= Math.max(30, 0.15 * D))
+      .map((m) => m.side);
+    let fra = -sv.min_halvbredde_m, til = sv.min_halvbredde_m;
+    if (sider.length >= 2) {
+      fra = Math.min(...sider) - sv.margin_m; til = Math.max(...sider) + sv.margin_m;
+      const midt = (fra + til) / 2, halv = Math.max(sv.min_halvbredde_m, Math.min(sv.maks_halvbredde_m, (til - fra) / 2));
+      fra = midt - halv; til = midt + halv;
+    }
+    if (Math.random() < 0.5) [fra, til] = [til, fra]; // starter fra en av sidene
+    const antall = Math.round(Math.max(sv.skudd[0], Math.min(sv.skudd[1], Math.abs(til - fra) * sv.skudd_per_m)));
+    const tid = this.våpen.salve({ x: D * Math.sin(vinkel), z: D * Math.cos(vinkel) }, antall, { sveip: [fra / D, til / D] });
+    this.sveiperTil = performance.now() + (tid ?? 0);
   }
 
   /** Stående/synlige soldater (tom liste hvis ingen fiender). */
@@ -174,6 +253,7 @@ export class Skytter {
   /** Kalles når en soldat faller. Var det målet (eller en nær siktepunktet), stanser skytteren. */
   soldatFalt(soldat) {
     if (!this.sikte || this.tilstand === "klar") return;
+    if (performance.now() < (this.sveiperTil ?? 0)) return; // sveiper over flere mål – fortsetter
     const sx = this.sikte.avstand * Math.sin(this.sikte.vinkel), sz = this.sikte.avstand * Math.cos(this.sikte.vinkel);
     const nær = Math.hypot(soldat.x - sx, soldat.z - sz) < Math.max(12, this.sikte.avstand * 0.05);
     if (soldat !== this.mål && !nær) return;
@@ -203,18 +283,19 @@ export class Skytter {
    * Side regnes i vinkel (2–5 m i målets avstand). Dybde regnes i meter langs bakken, med steg som
    * en andel av treffområdets lengde (se doktrine.json: korreksjon.dybde).
    */
-  korriger(retning) {
+  korriger(retning, mye = false) {
     const s = this.sikte, kd = this.doktrine.korreksjon;
     const akse = retning === "venstre" || retning === "høyre" ? "side" : "dybde";
     const fortegn = retning === "høyre" || retning === "kort" ? 1 : -1; // kort = skyt lenger unna
     const h = this.gaffel[akse];
     const nå = akse === "side" ? s.vinkel : s.avstand;
-    const snudd = h.retning === -fortegn && h.forrige !== null && Math.random() < (kd.midtpunkt_sannsynlighet ?? 1);
+    const snudd = !mye && h.retning === -fortegn && h.forrige !== null && Math.random() < (kd.midtpunkt_sannsynlighet ?? 1);
+    const steg = mye ? kd.mye.steg_meter : kd.steg_meter;
     let ny;
     if (akse === "side") {
       const meterTilRad = (m) => m / s.avstand;
       ny = snudd ? (nå + h.forrige) / 2 + meterTilRad(gauss() * 0.4)
-        : nå + fortegn * meterTilRad(rand(kd.steg_meter.min, kd.steg_meter.maks));
+        : nå + fortegn * meterTilRad(rand(steg.min, steg.maks));
       s.vinkel = ny;
     } else {
       const d = kd.dybde;
@@ -222,7 +303,7 @@ export class Skytter {
       const L = this.treffområde(munningH, s.avstand, d.spredning_rad);
       const maks = Math.max(d.min_m, d.maks_andel_av_avstand * s.avstand);
       ny = snudd ? (nå + h.forrige) / 2 + gauss() * Math.min(0.05 * L, 0.03 * s.avstand)
-        : nå + fortegn * Math.min(maks, Math.max(d.min_m, rand(...d.andel_av_treffområde) * L));
+        : nå + fortegn * (mye ? kd.mye.dybde_faktor : 1) * Math.min(maks, Math.max(d.min_m, rand(...d.andel_av_treffområde) * L));
       s.avstand = Math.max(MIN_AVSTAND, Math.min(MAKS_AVSTAND, ny));
     }
     h.forrige = nå;
@@ -247,6 +328,15 @@ export class Skytter {
     const t = setTimeout(() => { this.tidtakere.delete(t); fn(); }, ms);
     this.tidtakere.add(t);
   }
+}
+
+/** Bakkepunkt angitt fra grunnpunkt: klokka 12 = rett bort fra oss langs siktelinja, 3 = høyre. */
+export function fraGrunnpunkt(gp, klokke, avstand) {
+  const l = Math.hypot(gp.x, gp.z) || 1;
+  const ux = gp.x / l, uz = gp.z / l;     // framover (bort fra oss)
+  const rx = uz, rz = -ux;                // til høyre
+  const θ = (klokke % 12) * Math.PI / 6;
+  return { x: gp.x + avstand * (Math.sin(θ) * rx + Math.cos(θ) * ux), z: gp.z + avstand * (Math.sin(θ) * rz + Math.cos(θ) * uz) };
 }
 
 function klokkeTilRad(klokke) {

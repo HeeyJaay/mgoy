@@ -9,6 +9,10 @@ import { posVed } from "./ballistikk.js";
 
 const MIN_PX = 14;          // minste figurhøyde på skjermen (px) – ellers blir de usynlige på lang avstand
 const UNDERTRYKK_M = 10;    // nedslag nærmere enn dette får løpende soldater til å kaste seg ned
+// Undertrykking bygger seg opp: hvert nærtreff øker «trykket», som synker igjen med halveringstid TRYKK_HALVERING.
+// Høyt trykk = soldaten blir liggende med hodet nede, skyter ikke tilbake og venter lenge før han rykker fram.
+const TRYKK_HALVERING_MS = 6000;
+const TRYKK_SKYTER_IKKE = 1.2, TRYKK_HOLDT_NEDE = 2.5;
 const FARGE = "#2f3520", HJELM = "#23261a", VÅPENFARGE = "#111";
 
 // ------------------------------------------------------------------ poser
@@ -20,6 +24,7 @@ const KNE = pose({ hode: [0.05, 1.2], nakke: [0.03, 1.04], hofte: [0, 0.55], hå
   kneV: [-0.2, 0.45], fotV: [-0.2, 0], kneH: [0.16, 0.06], fotH: [0.12, 0.02] });
 const LIGG = pose({ hode: [0, 0.26], nakke: [0, 0.16], hofte: [0, 0.12], håndV: [-0.24, 0.1], håndH: [0.22, 0.12],
   kneV: [-0.12, 0.07], fotV: [-0.15, 0.04], kneH: [0.12, 0.07], fotH: [0.15, 0.04] });
+const LIGG_DUKK = pose({ ...LIGG, hode: [0, 0.17], nakke: [0, 0.13], håndV: [-0.2, 0.2], håndH: [0.18, 0.2] }); // hodet ned, hendene over hjelmen
 const LIGG_SKYT = pose({ ...LIGG, hode: [0.04, 0.3], nakke: [0.02, 0.2], håndV: [-0.1, 0.2], håndH: [0.1, 0.22] });
 const SKJULT = Object.fromEntries(LEDD.map((l) => [l, [LIGG[l][0], 0]]));
 const DØD = pose({ hode: [0.78, 0.12], nakke: [0.56, 0.13], hofte: [0, 0.1], håndV: [0.32, 0.04], håndH: [0.88, 0.2],
@@ -56,12 +61,17 @@ class Soldat {
     this.φ = Math.random() * 6;
     this.pose = SKJULT;
     this.blinkTil = 0;
+    this.trykkVerdi = 0; this.trykkT = nå;
     this.settModus("skjult", nå, forsinkelse);
   }
 
   get levende() { return this.modus !== "faller" && this.modus !== "død"; }
   get synlig() { return this.modus !== "skjult"; }
   get avstand() { return Math.hypot(this.x, this.z); }
+
+  /** Undertrykkingstrykket nå (synker eksponentielt). */
+  trykk(nå) { return this.trykkVerdi * Math.pow(0.5, (nå - this.trykkT) / TRYKK_HALVERING_MS); }
+  holdtNede(nå) { return this.levende && this.synlig && this.trykk(nå) >= TRYKK_HOLDT_NEDE; }
 
   settModus(m, nå, varighet = Infinity, overgang = 0.3) {
     this.fraPose = this.pose;
@@ -83,7 +93,7 @@ class Soldat {
       case "skjult": return SKJULT;
       case "reiser": return STÅ;
       case "løper": return løpePose(this.φ);
-      case "kaster": case "ligger": return LIGG;
+      case "kaster": case "ligger": return this.dukker ? LIGG_DUKK : LIGG;
       case "kneler": return KNE;
       case "skyter": return this.liggendeSkyting ? LIGG_SKYT : KNE;
       case "faller": case "død": return DØD;
@@ -107,12 +117,16 @@ class Soldat {
         else { this.x += dx / l * steg; this.z += dz / l * steg; this.φ += steg * 2.4; }
         break;
       }
-      case "kaster": if (ferdig) this.settModus("ligger", nå, rand(2, 5), 0.1); break;
+      case "kaster": if (ferdig) { this.dukker = this.trykk(nå) >= TRYKK_HOLDT_NEDE; this.settModus("ligger", nå, rand(2, 5), 0.1); } break;
       case "ligger":
         if (ferdig) {
           const framme = this.avstand <= this.stopp + 1;
-          const r = Math.random();
-          if (framme) {
+          const r = Math.random(), tr = this.trykk(nå);
+          const dukket = this.dukker;
+          this.dukker = tr >= TRYKK_HOLDT_NEDE;
+          if (this.dukker) this.settModus("ligger", nå, rand(2, 4), dukket ? 0.1 : 0.5);          // holdt nede
+          else if (tr >= TRYKK_SKYTER_IKKE) this.settModus("ligger", nå, rand(1.5, 3), dukket ? 0.6 : 0.1); // våger seg ikke opp ennå
+          else if (framme) {
             if (r < 0.6) { this.liggendeSkyting = r < 0.4; this.settModus("skyter", nå, rand(2.5, 6), 0.4); }
             else this.settModus("ligger", nå, rand(2, 5), 0.1);
           } else if (r < 0.35) { this.liggendeSkyting = false; this.settModus("skyter", nå, rand(2, 5), 0.45); }
@@ -133,11 +147,21 @@ class Soldat {
     this.pose = blend(this.fraPose, this.målPose(), k, (this.modus === "faller" || this.modus === "død") ? this.speil : 1);
   }
 
-  /** Nedslag i nærheten: løpende kaster seg ned, liggende blir liggende lenger. */
-  undertrykk(nå) {
-    if (this.modus === "løper" || this.modus === "reiser") { if (Math.random() < 0.85) this.settModus("kaster", nå, 0.4, 0.4); }
-    else if (this.modus === "ligger") this.varighet = Math.max(this.varighet, nå - this.t0 + rand(1500, 3500));
-    else if (this.modus === "skyter" && Math.random() < 0.5) this.settModus("ligger", nå, rand(2, 4), 0.3);
+  /**
+   * Nedslag i nærheten (avstand d m). Trykket bygger seg opp med gjentatt ild: løpende kaster seg ned,
+   * liggende blir liggende (og dukker), den som skyter slutter når trykket blir høyt.
+   */
+  undertrykk(nå, d = UNDERTRYKK_M / 2) {
+    const tr = this.trykk(nå) + (d < 2 ? 0.9 : d < 5 ? 0.6 : 0.3);
+    this.trykkVerdi = Math.min(8, tr); this.trykkT = nå;
+    if (this.modus === "løper" || this.modus === "reiser") { if (Math.random() < Math.min(0.98, 0.75 + 0.15 * tr)) this.settModus("kaster", nå, 0.4, 0.4); }
+    else if (this.modus === "ligger") {
+      this.varighet = Math.max(this.varighet, nå - this.t0 + rand(1500, 3500) * (1 + tr * 0.4));
+      if (tr >= TRYKK_HOLDT_NEDE && !this.dukker) { this.dukker = true; this.settModus("ligger", nå, rand(2, 4), 0.35); }
+    } else if (this.modus === "skyter" && (tr >= TRYKK_SKYTER_IKKE || Math.random() < 0.5)) {
+      this.dukker = tr >= TRYKK_HOLDT_NEDE;
+      this.settModus("ligger", nå, rand(2, 4), 0.3);
+    }
   }
 
   treff(nå) { this.settModus("faller", nå, 0.7, 0.7); }
@@ -173,6 +197,7 @@ export class Fiender {
 
   get antallLevende() { return this.soldater.filter((s) => s.levende).length; }
   get antallTruffet() { return this.soldater.filter((s) => !s.levende).length; }
+  antallHoldtNede(nå = performance.now()) { return this.soldater.filter((s) => s.holdtNede(nå)).length; }
 
   /** Oppdater animasjon og treff mot våpenets skudd. Returnerer true hvis noe må tegnes på nytt. */
   oppdater(nå, skudd = []) {
@@ -211,7 +236,8 @@ export class Fiender {
         for (const s of mål) {
           if (!s.levende) continue;
           if (s.pose.hode[1] < 0.6 && Math.abs(t.x - s.x) < 0.3 && t.z >= s.z - 0.2 && t.z <= s.z + 1.6) { this.registrerTreff(s, t1); continue; }
-          if (Math.hypot(t.x - s.x, t.z - s.z) < UNDERTRYKK_M) s.undertrykk(t1);
+          const d = Math.hypot(t.x - s.x, t.z - s.z);
+          if (d < UNDERTRYKK_M) s.undertrykk(t1, d);
         }
       }
     }

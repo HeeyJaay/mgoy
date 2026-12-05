@@ -109,13 +109,44 @@ export class Terreng {
     this.perspektiv = null;
   }
 
-  sett(bilde, bildeId, standardKalibrering = null) {
+  sett(bilde, bildeId, standardKalibrering = null, standardGrunnpunkter = null) {
     this.bilde = bilde;
+    this.piksler = null;
+    this.standardGrunnpunkter = standardGrunnpunkter;
     this.bildeId = bildeId;
     this.perspektiv = new Perspektiv(bilde.width, bilde.height);
     if (!this.perspektiv.hent(bildeId) && standardKalibrering) {
       this.perspektiv.fraJSON(standardKalibrering);
     }
+  }
+
+  /** Gjennomsnittsfarge {r, g, b} i en liten rute rundt bildepunktet (x, y), eller null utenfor bildet. */
+  farge(x, y, r = 2) {
+    if (!this.bilde) return null;
+    if (!this.piksler) {
+      const c = document.createElement("canvas");
+      c.width = this.bilde.width; c.height = this.bilde.height;
+      const g = c.getContext("2d", { willReadFrequently: true });
+      g.drawImage(this.bilde, 0, 0);
+      this.piksler = g.getImageData(0, 0, c.width, c.height);
+    }
+    const { width: B, height: H, data } = this.piksler;
+    x = Math.round(x); y = Math.round(y);
+    if (x < 0 || y < 0 || x >= B || y >= H) return null;
+    let sr = 0, sg = 0, sb = 0, n = 0;
+    for (let j = Math.max(0, y - r); j <= Math.min(H - 1, y + r); j++) {
+      for (let i = Math.max(0, x - r); i <= Math.min(B - 1, x + r); i++) {
+        const o = (j * B + i) * 4;
+        sr += data[o]; sg += data[o + 1]; sb += data[o + 2]; n++;
+      }
+    }
+    return { r: sr / n, g: sg / n, b: sb / n };
+  }
+
+  /** Fargen på bakken i bakkepunktet (x = sideavvik, z = avstand i meter). */
+  bakkefarge(x, z) {
+    const q = this.perspektiv?.tilBilde(z, x);
+    return q ? this.farge(q.x, q.y) : null;
   }
 
   /** Last bilde fra fil (opplasting eller kamera). Skalerer ned store bilder. */
@@ -132,8 +163,8 @@ export class Terreng {
   }
 
   lastDemo() {
-    const { bilde, kalibrering } = lagDemobilde();
-    this.sett(bilde, "demo-v3", kalibrering);
+    const { bilde, kalibrering, grunnpunkter } = lagDemobilde();
+    this.sett(bilde, "demo-v3", kalibrering, grunnpunkter);
   }
 }
 
@@ -218,5 +249,15 @@ function lagDemobilde() {
     g.beginPath(); g.ellipse(q.x, q.y, 0.8 * m, 0.4 * m, 0, 0, Math.PI * 2); g.fill();
   }
 
-  return { bilde: c, kalibrering: p.tilJSON() };
+  // Grunnpunkter i demoen (bakkepunkt ved foten av gjenstanden)
+  const gp = (navn, d, s) => { const q = p.tilBilde(d, s); return { navn, u: q.x / B, v: q.y / H }; };
+  const grunnpunkter = [
+    gp("Låven", 420, 110),
+    gp("Lunden til venstre", 330, -170),
+    gp("Lunden til høyre", 280, 130),
+    gp("Skogkanten", 560, 0),
+    gp("Veien", 250, -10),
+  ];
+
+  return { bilde: c, kalibrering: p.tilJSON(), grunnpunkter };
 }

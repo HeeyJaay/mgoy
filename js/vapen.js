@@ -14,8 +14,9 @@ const JAKKE_R = 0.026, MUNNINGSBREMS_R = 0.019;
 const STØV_MS = 2400, RØYK_MS = 1400, FLAMME_MS = 45, SPORLYS_HALE = 0.04;
 
 export class Vapen {
-  constructor({ perspektiv, lyd }) {
+  constructor({ perspektiv, lyd, underlag }) {
     this.hentP = perspektiv;
+    this.underlag = underlag ?? (() => null); // (x, z) -> {r, g, b} fargen på bakken der kula slår ned
     this.lyd = lyd;
     this.skudd = [];
     this.teller = 0; // skudd totalt – hvert 3. er sporlys
@@ -40,37 +41,54 @@ export class Vapen {
     return this.retning;
   }
 
-  /** Skyt en salve mot bakkepunktet {x, z}. */
-  salve(mål, antall) {
+  /**
+   * Skyt en salve mot bakkepunktet {x, z}. sveip: [fra, til] i radianer relativt til målet – våpenet
+   * føres jevnt fra side til side gjennom bygen. Returnerer bygens varighet i ms.
+   */
+  salve(mål, antall, { sveip = null } = {}) {
     const m = this.munning();
-    if (!m || !this.legg(mål)) return;
+    if (!m || !this.legg(mål)) return 0;
     const { az, el } = this.retning;
     const nå = performance.now(), intervall = 60000 / MG3.kadens, forsink = 60;
+    const sveipAz = (i) => sveip ? sveip[0] + (sveip[1] - sveip[0]) * (antall > 1 ? i / (antall - 1) : 0.5) : 0;
+    this.sveip = sveip ? { t0: nå + forsink, t1: nå + forsink + (antall - 1) * intervall, az, fra: sveip[0], til: sveip[1] } : null;
     let drift = 0;
     for (let i = 0; i < antall; i++) {
       drift += gauss() * 0.3e-3;
-      const a = az + drift + gauss() * MG3.spredning.side;
+      const a = az + sveipAz(i) + drift + gauss() * MG3.spredning.side;
       const e = el + i * MG3.klatring + gauss() * MG3.spredning.høyde;
       const bane = simuler(m, { x: MG3.v0 * Math.cos(e) * Math.sin(a), y: MG3.v0 * Math.sin(e), z: MG3.v0 * Math.cos(e) * Math.cos(a) });
       const sporlys = ++this.teller % 3 === 0;
       const s = { tStart: nå + forsink + i * intervall, bane, sporlys, frø: Math.random(), rikosjett: null };
+      if (bane.treff) s.sprut = lagSprut(bane.treff, materialeFraFarge(this.underlag(bane.treff.x, bane.treff.z)), s.frø);
       if (sporlys && bane.treff && Math.random() < 0.4) s.rikosjett = lagRikosjett(bane.treff);
       s.slutt = s.tStart + Math.max((bane.treff?.t ?? bane.punkter.at(-1).t) * 1000 + STØV_MS, RØYK_MS)
         + (s.rikosjett ? s.rikosjett.punkter.at(-1).t * 1000 : 0);
       this.skudd.push(s);
       this.lyd?.skudd((forsink + i * intervall) / 1000);
     }
+    return forsink + antall * intervall;
   }
 
   /** Avbryt skudd som ikke er avfyrt ennå. */
   stopp() {
     const nå = performance.now();
     this.skudd = this.skudd.filter((s) => s.tStart <= nå);
+    if (this.sveip) { this.retning.az = this.visRetning.az; this.sveip = null; }
   }
 
   /** Oppdater animasjon. Returnerer true hvis noe beveger seg (scenen må tegnes på nytt). */
   oppdater(nå) {
     this.skudd = this.skudd.filter((s) => nå < s.slutt);
+    const sv = this.sveip;
+    if (sv) {
+      // Våpenet følger sveipet (rask følging så pipa ligger der kulene går)
+      const k = Math.max(0, Math.min(1, (nå - sv.t0) / Math.max(1, sv.t1 - sv.t0)));
+      const az = sv.az + sv.fra + (sv.til - sv.fra) * k;
+      this.visRetning.az += (az - this.visRetning.az) * 0.5;
+      if (nå > sv.t1) { this.retning.az = az; this.sveip = null; }
+      return true;
+    }
     const v = this.visRetning, r = this.retning;
     const daz = r.az - v.az, del = r.el - v.el;
     const beveger = Math.abs(daz) > 1e-5 || Math.abs(del) > 1e-5;
@@ -95,7 +113,7 @@ export class Vapen {
 
     for (const sk of this.skudd) {
       const t = sk.bane.treff;
-      if (t) tegnNedslag(g, proj, pxm, t, nå - (sk.tStart + t.t * 1000), sk.frø);
+      if (t && sk.sprut) tegnNedslag(g, proj, pxm, t, sk.sprut, nå - (sk.tStart + t.t * 1000));
     }
     g.save();
     g.globalCompositeOperation = "lighter";
@@ -243,31 +261,103 @@ function tegnSporlys(g, proj, pxm, punkter, τ, sTillegg, styrke) {
   g.strokeStyle = `rgba(255,230,200,${styrke})`; g.lineWidth = Math.max(1.2, bredde * 0.4); strek();
 }
 
-function tegnNedslag(g, proj, pxm, t, alderMs, frø) {
+// ------------------------------------------------------------------ nedslag
+// Hvordan et nedslag ser ut avgjøres mest av underlaget. Fargen i terrengbildet der kula treffer
+// klassifiseres, og nedslaget kaster opp materiale (partikler i kastebaner med tyngdekraft) og
+// eventuelt en liten støvsky – bare på tørt, løst underlag.
+const MATERIALER = {
+  //        partikler       fart (m/s)   farger                                  størrelse (m)   støv: sannsynlighet, farge, alfa, radius (m)
+  gress: { n: [4, 9],   fart: [2, 4.5], farger: ["#4d5e2b", "#5d4a30", "#6f7f3e"], str: [0.03, 0.06], støv: [0.3, "120,100,70", 0.22, 0.45] },
+  jord:  { n: [9, 16],  fart: [3, 6.5], farger: ["#3b2c1e", "#4d3a27", "#2e2418"], str: [0.03, 0.08], støv: [0.6, "110,88,62", 0.3, 0.6] },
+  grus:  { n: [8, 14],  fart: [4, 8],   farger: ["#8a8070", "#a59a7c", "#6e675b"], str: [0.02, 0.05], støv: [0.9, "190,178,150", 0.38, 0.8] },
+  stein: { n: [3, 7],   fart: [6, 12],  farger: ["#8d8d86", "#5f5f5a", "#b0aea4"], str: [0.02, 0.04], støv: [0.5, "200,198,190", 0.25, 0.4] },
+  snø:   { n: [10, 18], fart: [2.5, 6], farger: ["#f4f6f8", "#e2e8ee", "#ffffff"], str: [0.03, 0.07], støv: [0.8, "240,244,248", 0.4, 0.7] },
+  vann:  { n: [12, 22], fart: [3, 7],   farger: ["#e8f0f4", "#cfdde6", "#ffffff"], str: [0.03, 0.06], støv: [0, "", 0, 0], søyle: true },
+};
+
+/** Klassifiser underlaget ut fra gjennomsnittsfargen {r, g, b} i bildet der kula slår ned. */
+export function materialeFraFarge(c) {
+  if (!c) return "gress";
+  const { r, g, b } = c;
+  const maks = Math.max(r, g, b), min = Math.min(r, g, b);
+  const lys = (r + g + b) / 3, metning = maks ? (maks - min) / maks : 0;
+  if (b > r + 12 && b >= g && lys > 60) return "vann";
+  if (lys > 200 && metning < 0.12) return "snø";
+  if (g > r * 1.05 && g > b * 1.15) return "gress";
+  if (metning < 0.12) return lys > 95 ? "stein" : "jord";
+  if (lys > 120 && r >= g && metning < 0.35) return "grus";
+  if (r >= g && lys < 120) return "jord";
+  return lys > 120 ? "grus" : "gress";
+}
+
+/** Lag partiklene for ett nedslag (deterministisk ut fra frø, så det ikke flimrer). */
+function lagSprut(treff, navn, frø) {
+  const M = MATERIALER[navn] ?? MATERIALER.gress;
+  let x = Math.floor(frø * 2147483646) + 1;
+  const tilf = () => ((x = (x * 16807) % 2147483647) / 2147483647);
+  const mellom = ([a, b]) => a + tilf() * (b - a);
+  const styrke = 0.55 + tilf() * 0.9; // variasjon fra nedslag til nedslag
+  const retn = Math.atan2(treff.vel.x, treff.vel.z); // kulas retning: materialet kastes mest framover
+  const partikler = [];
+  const n = Math.round(mellom(M.n) * styrke);
+  for (let i = 0; i < n; i++) {
+    const fart = mellom(M.fart) * (0.6 + 0.5 * styrke);
+    const opp = M.søyle ? 1.25 + tilf() * 0.25 : 0.75 + tilf() * 0.65; // elevasjon (rad)
+    const side = retn + (tilf() - 0.5) * (M.søyle ? 1.2 : 2.2);
+    const h = fart * Math.cos(opp);
+    const vy = fart * Math.sin(opp);
+    partikler.push({
+      vx: h * Math.sin(side), vz: h * Math.cos(side), vy,
+      tLand: (vy + Math.sqrt(vy * vy + 2 * 9.81 * 0.02)) / 9.81,
+      str: mellom(M.str), farge: M.farger[Math.floor(tilf() * M.farger.length)],
+    });
+  }
+  const [p, farge, alfa, radius] = M.støv;
+  const støv = tilf() < p * Math.min(1, styrke) ? { farge, alfa: alfa * (0.7 + 0.5 * tilf()), r: radius * (0.6 + 0.6 * styrke), drift: (tilf() - 0.3) * 0.5 } : null;
+  return { navn, partikler, støv, søyle: M.søyle ? 0.6 + 0.6 * styrke : 0 };
+}
+
+function tegnNedslag(g, proj, pxm, t, sprut, alderMs) {
   if (alderMs < 0 || alderMs > STØV_MS) return;
   const a = alderMs / 1000, k = pxm(t.z);
-  // Jord/grus som spruter opp de første ~0,25 s
-  if (a < 0.25) {
-    g.strokeStyle = `rgba(60,45,30,${0.9 * (1 - a / 0.25)})`;
-    g.lineWidth = Math.max(1.5, 0.06 * k);
-    for (let i = 0; i < 5; i++) {
-      const v = (frø * 10 + i * 1.3) % 1 - 0.5;
-      const bunn = proj(t.x, 0, t.z), topp = proj(t.x + v * 1.2, (0.6 + (i % 3) * 0.45) * Math.min(1, a / 0.08), t.z);
-      if (!bunn || !topp) continue;
-      g.beginPath(); g.moveTo(bunn.x, bunn.y); g.lineTo(topp.x, topp.y); g.stroke();
+  // Støvsky: liten, stiger litt, driver med vinden og blekner
+  const st = sprut.støv;
+  if (st && a > 0.04) {
+    const v = (a - 0.04) / (STØV_MS / 1000);
+    const r = st.r * (0.35 + 0.65 * Math.sqrt(v) + 0.6 * v);
+    const q = proj(t.x + st.drift * a, r * 0.6 + a * 0.15, t.z);
+    if (q) {
+      g.fillStyle = `rgba(${st.farge},${st.alfa * Math.pow(1 - v, 1.6)})`;
+      g.beginPath(); g.ellipse(q.x, q.y, Math.max(1.2, r * k * 1.15), Math.max(1, r * k * 0.85), 0, 0, Math.PI * 2); g.fill();
     }
   }
-  // Støvsky som stiger, sprer seg og blekner
-  const alfa = 0.8 * Math.pow(1 - a / (STØV_MS / 1000), 1.3);
-  for (let j = 0; j < 3; j++) {
-    const h = (0.2 + j * 0.4) * (0.5 + a * 0.8);
-    const r = (0.4 + 0.8 * a) * (1 - j * 0.2);
-    const forskyv = ((frø * 7 + j * 0.37) % 1 - 0.5) * 0.5 + a * 0.3; // litt vinddrift
-    const q = proj(t.x + forskyv, h, t.z);
-    if (!q) continue;
-    g.fillStyle = `rgba(${j ? 200 : 165},${j ? 182 : 145},${j ? 140 : 105},${alfa})`;
-    g.beginPath(); g.arc(q.x, q.y, Math.max(2.5, r * k), 0, Math.PI * 2); g.fill();
+  // Vannsøyle: hvit sprut som stiger og faller
+  if (sprut.søyle && a < 0.9) {
+    const h = sprut.søyle * Math.sin(Math.PI * Math.min(1, a / 0.9));
+    const b = proj(t.x, 0, t.z), o = proj(t.x, h, t.z);
+    if (b && o) {
+      g.strokeStyle = `rgba(240,246,250,${0.75 * (1 - a / 0.9)})`;
+      g.lineWidth = Math.max(1.5, 0.12 * k); g.lineCap = "round";
+      g.beginPath(); g.moveTo(b.x, b.y); g.lineTo(o.x, o.y); g.stroke();
+    }
   }
+  // Materiale som kastes opp i kastebaner og faller ned igjen
+  g.lineCap = "round";
+  for (const pt of sprut.partikler) {
+    if (a > pt.tLand + 0.15) continue;
+    const pos = (τ) => {
+      τ = Math.min(τ, pt.tLand);
+      return proj(t.x + pt.vx * τ, Math.max(0, 0.02 + pt.vy * τ - 4.905 * τ * τ), t.z + pt.vz * τ);
+    };
+    const q = pos(a), q0 = pos(Math.max(0, a - 0.035)); // kort bevegelsesuskarphet
+    if (!q || !q0) continue;
+    const alfa = a > pt.tLand ? 1 - (a - pt.tLand) / 0.15 : 1;
+    g.globalAlpha = alfa;
+    g.strokeStyle = pt.farge;
+    g.lineWidth = Math.max(1, Math.min(4, pt.str * k));
+    g.beginPath(); g.moveTo(q0.x, q0.y); g.lineTo(q.x + 0.01, q.y); g.stroke();
+  }
+  g.globalAlpha = 1;
 }
 
 /** Tegn en sylinder mellom to 3D-punkter (perspektivisk tykkelse) med lys ovenfra. */

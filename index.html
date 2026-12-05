@@ -38,6 +38,7 @@
       <canvas id="scene"></canvas>
       <div id="hint" class="hint" hidden></div>
       <div id="sceneknapper" class="sceneknapper" hidden>
+        <button class="knapp aktiv" id="se-rundt" title="Blikket følger musa · klikk for å peke">👀 Se rundt</button>
         <button class="knapp" id="kikkert">🔭 Kikkert</button>
         <button class="knapp" id="kikkert-zoom" hidden>4×</button>
       </div>
@@ -67,6 +68,7 @@
           <button class="knapp" data-steg="horisont">① Horisont</button>
           <button class="knapp" data-steg="ref">② Kjent avstand</button>
           <button class="knapp" data-steg="kontroll">③ Kontroll</button>
+          <button class="knapp" data-steg="grunnpunkter">④ Grunnpunkter</button>
         </div>
 
         <div data-stegpanel="horisont">
@@ -96,6 +98,15 @@
             <input type="range" id="fov" min="20" max="100" step="1" value="66">
           </label>
           <label class="avkrysning"><input type="checkbox" id="vis-linjer" checked> Vis avstandslinjer og klokkeretninger</label>
+          <button class="knapp primær" data-gå-steg="grunnpunkter">Neste: grunnpunkter</button>
+          <button class="knapp primær stor" data-modus-gå="øv">Ferdig – start øving</button>
+        </div>
+
+        <div data-stegpanel="grunnpunkter">
+          <p class="info">Grunnpunkter er gjenstander i terrenget som er lette å kjenne igjen (låve, stor stein,
+            veikryss). Skriv navnet og trykk på <b>foten</b> av gjenstanden i bildet.</p>
+          <input type="text" id="gp-navn" class="tekstfelt" placeholder="Navn, f.eks. Stor stein" maxlength="40">
+          <ol class="gp-liste" id="gp-liste"></ol>
           <button class="knapp primær stor" data-modus-gå="øv">Ferdig – start øving</button>
         </div>
 
@@ -117,8 +128,27 @@
         <div class="rutenett r2" id="mm-hva"></div>
         <button class="knapp primær stor" id="mm-send">Meld mål</button>
 
+        <div id="gp-seksjon" class="gp-seksjon">
+          <h2>Fra grunnpunkt</h2>
+          <p class="info" id="gp-hjelp">Klikk i bildet for å peke («Så i lendet»). Velg grunnpunkt, så klokke og avstand fra det.</p>
+          <div class="rutenett r2" id="gp-valg"></div>
+          <div class="rad gp-nytt" id="gp-nytt" hidden>
+            <input type="text" id="gp-nytt-navn" class="tekstfelt" placeholder="Navn på det du pekte på" maxlength="40">
+            <button class="knapp" id="gp-nytt-legg">+ Grunnpunkt</button>
+          </div>
+          <div class="etikett">Klokka fra grunnpunktet <span class="forklaring">(12 = bak, 6 = foran)</span></div>
+          <div class="rutenett r6" id="gp-klokke"></div>
+          <div class="etikett">Avstand fra grunnpunktet</div>
+          <div class="rutenett r3" id="gp-avstand"></div>
+          <button class="knapp primær" id="gp-meld">Meld mål fra grunnpunkt</button>
+        </div>
+
         <h2>Korreksjon</h2>
         <div class="kryss" id="korr"></div>
+        <div class="rad">
+          <button class="knapp" id="mye" title="Trykk først, så en korreksjon: større steg">Mye …</button>
+          <button class="knapp" id="sveip" title="Lang byge som føres sideveis over flere mål">Sveip</button>
+        </div>
         <div class="rad">
           <button class="knapp" id="neste-mål">Neste mål</button>
           <button class="knapp" id="bekjempet">Mål bekjempet</button>

@@ -121,3 +121,20 @@ body { display: flex; flex-direction: column; }
   .topp { gap: 8px; }
   .fane.forbedring { padding: 0 10px; font-size: 22px; }
 }
+
+/* Grunnpunkter */
+.rutenett.r6 { grid-template-columns: repeat(6, 1fr); }
+.rutenett.r6 .knapp { padding: 4px 0; }
+.tekstfelt { width: 100%; box-sizing: border-box; font: inherit; font-size: 17px; padding: 10px 12px;
+  border: 2px solid #999; border-radius: 10px; background: #fff; }
+.gp-liste { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.gp-liste li { display: flex; align-items: center; gap: 8px; background: #fff; border: 1px solid #ccc;
+  border-radius: 8px; padding: 6px 8px; font-size: 16px; }
+.gp-liste li span { flex: 1; }
+.gp-liste li.tom { color: #777; }
+.gp-seksjon { display: flex; flex-direction: column; gap: 10px; padding: 0; }
+.gp-seksjon h2 { margin: 6px 0 0; }
+#gp-valg .knapp { font-size: 15px; padding: 8px 4px; }
+#gp-valg .knapp .avst { display: block; font-size: 12px; font-weight: 500; opacity: .75; }
+.gp-nytt > input { flex: 2; }
+.forklaring { font-weight: 400; text-transform: none; color: #666; }

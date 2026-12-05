@@ -9,7 +9,11 @@
     "fare":       { "felt": ["ord"], "beskrivelse": "Fareord som krever umiddelbar reaksjon" },
     "stans":      { "felt": [], "beskrivelse": "Avbryt ild" },
     "bekjempet":  { "felt": [], "beskrivelse": "Målet er bekjempet – skytteren stanser" },
-    "neste_mål":  { "felt": ["retning"], "beskrivelse": "Skift til neste mål til venstre/høyre for forrige" }
+    "neste_mål":  { "felt": ["retning"], "beskrivelse": "Skift til neste mål til venstre/høyre for forrige" },
+    "sveip":      { "felt": [], "beskrivelse": "Lang byge som føres sideveis over flere mål" },
+    "så_i_lendet": { "felt": ["vinkel"], "beskrivelse": "Nr. 2 peker med flat hånd i retningen han ser" },
+    "grunnpunkt": { "felt": ["navn", "x", "z"], "beskrivelse": "Nr. 2 viser til et grunnpunkt" },
+    "gp_mål":     { "felt": ["grunnpunkt", "klokke", "avstand", "hva"], "beskrivelse": "Målangivelse fra grunnpunkt: klokkeretning og avstand fra grunnpunktet" }
   },
 
   "målmelding": {
@@ -44,7 +48,26 @@
       "maks_andel_av_avstand": 0.25,
       "spredning_rad": 0.0015
     },
-    "midtpunkt_sannsynlighet": 0.85
+    "midtpunkt_sannsynlighet": 0.85,
+    "_mye_merknad": "«Mye» foran en korreksjon: større steg (side i meter, dybde som faktor på vanlig steg), og ingen midtpunkt-gaffel.",
+    "mye": { "steg_meter": { "min": 15, "maks": 25 }, "dybde_faktor": 2.5 }
+  },
+
+  "sveip": {
+    "_merknad": "Skytteren fører en lang byge sideveis. Ser han flere mål rundt siktepunktet, dekker sveipet dem (+ margin), ellers ±min_halvbredde_m.",
+    "min_halvbredde_m": 8,
+    "maks_halvbredde_m": 30,
+    "margin_m": 3,
+    "skudd_per_m": 1.2,
+    "skudd": [25, 50],
+    "søk_side_m": 30
+  },
+
+  "grunnpunkt": {
+    "_merknad": "Klokkeretning fra grunnpunktet regnes med klokka 12 rett bort fra oss (langs siktelinja), 3 til høyre, 6 mot oss, 9 til venstre.",
+    "avstander": [25, 50, 100, 150, 200, 300],
+    "søkeradius_m": 15,
+    "søkeradius_andel": 0.3
   },
 
   "fareord": [
@@ -63,6 +86,10 @@
     "bekjempet": ["Mål bekjempet!", "Bekjempet."],
     "mål_nede": ["Mål nede!", "Mål nede – stanser."],
     "neste_mål": ["Sett!", "Neste mål sett."],
-    "hvor": ["HVOR?"]
+    "hvor": ["HVOR?"],
+    "sveip": ["Sveiper!"],
+    "så_i_lendet": ["Følger.", "Ser."],
+    "grunnpunkt": ["Sett grunnpunkt.", "Sett."],
+    "grunnpunkt_ikke_sett": ["Ser ikke grunnpunktet!"]
   }
 }

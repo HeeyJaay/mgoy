@@ -26,5 +26,40 @@
     "opprettet": 1796408708315,
     "utført": true,
     "utførtDato": 1796409258561
+  },
+  {
+    "id": "041ac182-48dc-42d5-b012-f735dbf7a5f6",
+    "tekst": "Det må være mulig å si \"mye\" før høre eller venstre, slik at skytteren slippere justere i små inkrementer når det er er ett stykke til neste mål ved siden av.\nSamtidig må det være mulig å si \"sveip\"  og da tar skytteren en lengre byge som han sprer i siderettning, for å dekke over flere mål i samme byge.",
+    "opprettet": 1796487210668,
+    "utført": true,
+    "utførtDato": 1796488630009
+  },
+  {
+    "id": "448ee25f-4d1c-47d8-a160-b5c697e2e1dd",
+    "tekst": "Soldatene som blir beskutt, vil ha en tendens til å bli holdt nede, dersom det skytes nær dem noen ganger.",
+    "opprettet": 1796487263500,
+    "utført": true,
+    "utførtDato": 1796488630009
+  },
+  {
+    "id": "e9da18ef-1535-4fc8-954d-fbd672f040dd",
+    "tekst": "Gjør jordspruten fra nedslag på bakken litt mindre dominerende, og mer realistisk. Akkurat nå er det runde skyer av støv.  Det trenger være litt mere fysikk og det som blir kastet opp, og ikke alltid kaste opp skyer, men mere materiale fra underlaget.  Det skal også variere, og det mest utslagsgivende på hvordan det ser ut er underlaget der nedslagene treffer.",
+    "opprettet": 1796487498895,
+    "utført": true,
+    "utførtDato": 1796488630009
+  },
+  {
+    "id": "0117016b-8e7e-4c66-a40d-82cd1f211046",
+    "tekst": "kan vi få gjort det så det er litt mer interaktivt?  Slik at jeg kan bevege hodet og se rundt meg med musa?\nJeg skal også kunne klikke så kommer min høyre hånd frem og peker med flat loddrett hånd (dvs. tommel opp, lillefinger ned) mot rettnignen jeg ser (samtidig som jeg sier \"Så i lendet\") Og skytteren innretter seg denne rettnignen.",
+    "opprettet": 1796487656489,
+    "utført": true,
+    "utførtDato": 1796488630009
+  },
+  {
+    "id": "d04dc0d2-e99a-47c3-accc-65aa86f5e99a",
+    "tekst": "Jeg trenger en editr hvor jeg kan legge inn grunnpunkter.  Disse skal kunne brukes for å gi målangivelse på mål.  Det skal være mulig å velge hvilken grunnpunkt som er i ei liste slik at man kan hennvise til denne, og hvor fiende befinner seg i forhold til grunnpunktet.\nSamtidig skal de grunnpunktene som ikke er på lista komme opp dersom man peker på en gjennstand.\nLa oss som eksempelk si at en Stor stein ikke er i lista over noterte Grunnpunkter.  Da kan sekvensen bli noe slikt:\nDet er soldater ved den store steinen, MG2er ser mot steinen klikker musa sier \"Så i lendet\" så får opp lista med grunnpunkter i nærheten der han pekte, velger \"Stor Stein\"  og fortsetter derfor si \"Stor Stein\" og velger så klokkerettnigner og avstand gra grunnpunktet fienden er.  nå vet Skytter hvor målet er. peker dit og sier om han ser det eller ikke.",
+    "opprettet": 1796487881802,
+    "utført": true,
+    "utførtDato": 1796488630009
   }
 ]
