@@ -5,13 +5,17 @@
 import { AKTIVT as V, simuler, posVed, løsElevasjon, gauss } from "./ballistikk.js";
 
 // Nr. 2 ligger til venstre for skytteren: munningen er ~0,55 m til høyre for nr. 2s øyne og litt
-// under øyehøyde. Avstanden framover velges slik at munningen havner ved 82 % av bildebredden,
-// uansett kameraets synsfelt (vidvinkel -> munningen nærmere, zoom -> lenger fram).
+// under øyehøyde. Avstanden framover velges slik at munningen havner ved 72 % av bildebredden,
+// uansett kameraets synsfelt (vidvinkel -> munningen nærmere, zoom -> lenger fram). Da kommer
+// mekanismen (der båndet går inn og hylsene kastes ut) innenfor bildets høyre kant.
 const MUNNING_SIDE = 0.55;
 const MUNNING_UNDER = 0.12;
-const MUNNING_SKJERM = 0.82;
+const MUNNING_SKJERM = 0.72; // (0.82 før: da lå mekanismen – båndet og hylseutkastet – utenfor bildet)
 const JAKKE_R = 0.026, MUNNINGSBREMS_R = 0.019;
 const STØV_MS = 2400, RØYK_MS = 1400, FLAMME_MS = 35, SPORLYS_HALE = 0.04;
+const BÅND_RYKK_MS = 28;      // båndet rykker én patron fram på så lang tid etter hvert skudd
+const BAKKE_UNDER_LØP = 0.33; // bakken der våpenet ligger, under løpets akse (m)
+const MAKS_HYLSER = 300;      // hylser og lenker som blir liggende (de eldste forsvinner)
 
 export class Vapen {
   constructor({ perspektiv, lyd, underlag }) {
@@ -23,6 +27,9 @@ export class Vapen {
     this.retning = { az: 0, el: 0 };
     this.visRetning = { az: 0, el: 0 };
     this.modell = null; // 3D-modell (modell3d.js) – settes når den er lastet, ellers tegnes pipa for hånd
+    this.avfyrt = 0;            // skudd som faktisk er gått av (styrer båndet)
+    this.sisteAvfyring = -1e9;
+    this.hylser = [];           // hylser og lenker i lufta og på bakken
   }
 
   munning() {
@@ -73,12 +80,25 @@ export class Vapen {
   /** Avbryt skudd som ikke er avfyrt ennå. */
   stopp() {
     const nå = performance.now();
+    const før = this.skudd.length;
     this.skudd = this.skudd.filter((s) => s.tStart <= nå);
+    this.teller -= før - this.skudd.length; // skudd som aldri gikk av, skal ikke telle i båndet
     if (this.sveip) { this.retning.az = this.visRetning.az; this.sveip = null; }
   }
 
   /** Oppdater animasjon. Returnerer true hvis noe beveger seg (scenen må tegnes på nytt). */
   oppdater(nå) {
+    // Skudd som går av nå: båndet rykker fram, hylse og lenke kastes ut
+    const m = this.munning();
+    for (const sk of this.skudd) {
+      if (sk.avfyrt || nå < sk.tStart) continue;
+      sk.avfyrt = true;
+      this.avfyrt++;
+      this.sisteAvfyring = sk.tStart;
+      if (m) this.kastUt(m, sk.tStart);
+    }
+    const hylserFlyr = this.oppdaterHylser(nå);
+    const båndRykker = nå - this.sisteAvfyring < BÅND_RYKK_MS + 20;
     this.skudd = this.skudd.filter((s) => nå < s.slutt);
     const sv = this.sveip;
     if (sv) {
@@ -93,7 +113,55 @@ export class Vapen {
     const daz = r.az - v.az, del = r.el - v.el;
     const beveger = Math.abs(daz) > 1e-5 || Math.abs(del) > 1e-5;
     if (beveger) { v.az += daz * 0.12; v.el += del * 0.12; }
-    return beveger || this.skudd.length > 0;
+    return beveger || this.skudd.length > 0 || hylserFlyr || båndRykker;
+  }
+
+  /** Våpenets akser i verden: punkt/vektor fra modellkoordinater (x høyre, y opp, z langs løpet). */
+  ramme(m, { az, el } = this.visRetning) {
+    const ce = Math.cos(el), se = Math.sin(el), ca = Math.cos(az), sa = Math.sin(az);
+    const side = [ca, 0, -sa], opp = [-se * sa, ce, -se * ca], fram = [ce * sa, se, ce * ca];
+    const vektor = (x, y, z) => [side[0] * x + opp[0] * y + fram[0] * z, side[1] * x + opp[1] * y + fram[1] * z, side[2] * x + opp[2] * y + fram[2] * z];
+    return { vektor, punkt: (x, y, z) => { const v = vektor(x, y, z); return [m.x + v[0], m.y + v[1], m.z + v[2]]; } };
+  }
+
+  /** Kast ut hylse og lenke for et skudd (verdenskoordinater, analytisk kastebane). */
+  kastUt(m, t) {
+    const R = this.ramme(m), u = V.utkast, pt = V.patron;
+    const r = (a, b) => a + Math.random() * (b - a);
+    const bakke = m.y - BAKKE_UNDER_LØP;
+    const lv = u.retning === "ned" ? [r(-0.4, 0.4), r(-3.2, -2.2), r(-0.6, 0.2)] : [r(2.5, 4), r(0.4, 1.2), r(-0.7, 0.1)];
+    this.hylser.push({ t0: t, pos: R.punkt(u.x, u.y, u.z), vel: R.vektor(...lv), bakke, sprett: 0,
+      spinn: r(15, 35) * (Math.random() < 0.5 ? -1 : 1), vinkel: Math.random() * 6.28, lengde: pt.hylse, tykkelse: pt.diameter, lenke: false });
+    // Lenken løsner og kastes ut på høyre side
+    const ll = [r(1.4, 2.4), r(-0.4, 0.4), r(-0.3, 0.3)];
+    this.hylser.push({ t0: t, pos: R.punkt(u.x + 0.03, u.y + 0.03, u.z + 0.01), vel: R.vektor(...ll), bakke, sprett: 0,
+      spinn: r(8, 20), vinkel: Math.random() * 6.28, lengde: pt.diameter * 1.4, tykkelse: pt.diameter * 0.35, lenke: true });
+    while (this.hylser.length > MAKS_HYLSER) this.hylser.shift();
+  }
+
+  /** Flytt hylser som er i lufta; de spretter én gang og blir liggende. Returnerer true hvis noen flyr. */
+  oppdaterHylser(nå) {
+    let flyr = false;
+    for (const h of this.hylser) {
+      if (h.ligger) continue;
+      const τ = (nå - h.t0) / 1000;
+      if (τ < 0) { flyr = true; continue; }
+      const y = h.pos[1] + h.vel[1] * τ - 4.905 * τ * τ;
+      if (y > h.bakke) { flyr = true; continue; }
+      // Treffer bakken: finn landingstidspunktet og sprett (eller bli liggende)
+      const a = -4.905, b = h.vel[1], c = h.pos[1] - h.bakke;
+      const τL = (-b - Math.sqrt(Math.max(0, b * b - 4 * a * c))) / (2 * a);
+      const land = [h.pos[0] + h.vel[0] * τL, h.bakke, h.pos[2] + h.vel[2] * τL];
+      h.vinkel += h.spinn * τL;
+      if (h.sprett++ < 1 && !h.lenke) {
+        const vy = -(b - 9.81 * τL) * 0.3;
+        h.t0 += τL * 1000; h.pos = land; h.vel = [h.vel[0] * 0.35, vy, h.vel[2] * 0.35]; h.spinn *= 0.5;
+        flyr = true;
+      } else {
+        h.ligger = true; h.pos = land;
+      }
+    }
+    return flyr;
   }
 
   // ------------------------------------------------------------------ tegning
@@ -127,6 +195,65 @@ export class Vapen {
       else if (sk.rikosjett) tegnSporlys(g, proj, pxm, sk.rikosjett.punkter, τ - slutt, sk.bane.treff.s, 0.75);
     }
     g.restore();
+  }
+
+  /**
+   * Patronbåndet: kommer inn i våpenet fra venstre (fra kassen, eller hengende ned mot bakken) og
+   * rykker fram én patron per skudd. Hver tredje patron er sporlys (rød spiss), i takt med salven.
+   */
+  tegnBånd(g, proj, pxm, m, nå) {
+    const R = this.ramme(m), mt = V.mating, pt = V.patron;
+    const F = [mt.x, mt.y, mt.z];
+    let C, E;
+    if (mt.kasse) { E = [mt.kasse.x, mt.kasse.y, mt.z]; C = [(mt.x + mt.kasse.x) / 2, Math.max(mt.y, mt.kasse.y) + 0.05, mt.z]; }
+    else { E = [mt.x - 0.24, -BAKKE_UNDER_LØP, mt.z + 0.06]; C = [mt.x - 0.17, mt.y + 0.03, mt.z]; }
+    // Kurven (kvadratisk Bézier) med buelengdetabell
+    const B = (t) => [0, 1, 2].map((k) => (1 - t) * (1 - t) * F[k] + 2 * (1 - t) * t * C[k] + t * t * E[k]);
+    const n = 48, pk = [], len = [0];
+    for (let i = 0; i <= n; i++) { pk.push(B(i / n)); if (i) len.push(len[i - 1] + Math.hypot(pk[i][0] - pk[i - 1][0], pk[i][1] - pk[i - 1][1], pk[i][2] - pk[i - 1][2])); }
+    const L = len[n];
+    const ved = (s) => { let i = 1; while (i < n && len[i] < s) i++; const f = (s - len[i - 1]) / (len[i] - len[i - 1] || 1); return [0, 1, 2].map((k) => pk[i - 1][k] + (pk[i][k] - pk[i - 1][k]) * f); };
+    // Hvor langt båndet er trukket inn (kontinuerlig): rykker fram på BÅND_RYKK_MS etter hvert skudd
+    const fase = Math.min(1, Math.max(0, (nå - this.sisteAvfyring) / BÅND_RYKK_MS));
+    const A = this.avfyrt - 1 + fase;
+    const P = (q) => proj(...R.punkt(q[0], q[1], q[2]));
+    // Lenkene: mørk stripe langs båndet
+    g.lineCap = "round";
+    const lenkeZ = -pt.lengde * 0.15;
+    const lenker = [];
+    for (let s = 0; s <= L; s += L / 24) { const q = ved(s); const p = P([q[0], q[1], q[2] + lenkeZ]); if (p) lenker.push(p); }
+    if (lenker.length > 1) {
+      const k = pxm(R.punkt(...F)[2]);
+      g.strokeStyle = "#232320"; g.lineWidth = Math.max(1, pt.diameter * 0.9 * k);
+      g.beginPath(); lenker.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y))); g.stroke();
+    }
+    // Patronene (lengst unna først)
+    const første = Math.floor(A) + 1;
+    const runder = [];
+    for (let nr = første; ; nr++) {
+      const s = (nr - A) * pt.deling;
+      if (s > L) break;
+      runder.push({ nr, q: ved(s) });
+    }
+    runder.reverse();
+    for (const { nr, q } of runder) {
+      const bunn = [q[0], q[1], q[2] - pt.lengde * 0.55], hals = [q[0], q[1], bunn[2] + pt.hylse], spiss = [q[0], q[1], bunn[2] + pt.lengde];
+      const a = P(bunn), b = P(hals), c = P(spiss);
+      if (!a || !b || !c) continue;
+      const k = pxm(R.punkt(...q)[2]), w = Math.max(1.2, pt.diameter * k);
+      g.strokeStyle = "#5c4618"; g.lineWidth = w + 1.2;
+      g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
+      g.strokeStyle = "#c9a04a"; g.lineWidth = w;
+      g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
+      g.strokeStyle = "rgba(255,240,190,.55)"; g.lineWidth = Math.max(0.8, w * 0.3); // glans
+      g.beginPath(); g.moveTo(a.x, a.y - w * 0.2); g.lineTo(b.x, b.y - w * 0.2); g.stroke();
+      g.strokeStyle = "#8f5a32"; g.lineWidth = Math.max(1, w * 0.8);              // kule
+      g.beginPath(); g.moveTo(b.x, b.y); g.lineTo(c.x, c.y); g.stroke();
+      if (nr % 3 === 0) { // sporlys: rød spiss
+        const d = P([q[0], q[1], spiss[2] - pt.lengde * 0.12]);
+        if (d) { g.strokeStyle = "#c8201a"; g.lineWidth = Math.max(1, w * 0.75); g.beginPath(); g.moveTo(d.x, d.y); g.lineTo(c.x, c.y); g.stroke(); }
+      }
+    }
   }
 
   /** MG-pipa i høyre kant, munningsflamme og krutrøyk. */
@@ -173,9 +300,14 @@ export class Vapen {
       g.beginPath(); g.ellipse(q.x, q.y, r, r * 0.6, 0, 0, Math.PI * 2); g.fill();
     }
 
+    // Hylser ut til høyre ligger på våpenets bortside: tegnes før våpenet. Nedover: etter.
+    const hylserFørst = V.utkast.retning === "høyre";
+    if (hylserFørst) tegnHylser(g, proj, pxm, this.hylser, nå);
     if (this.modell) {
       // Ekte 3D-modell (assets/modeller) – samme perspektiv, samme rekyl
       this.modell.tegn(v, m, this.visRetning, { x: jx, y: jy });
+      this.tegnBånd(g, proj, pxm, m, nå);
+      if (!hylserFørst) tegnHylser(g, proj, pxm, this.hylser, nå);
     } else {
       // Tobeinsstøtte (bipod) under jakkas fremre del
       g.lineCap = "round";
@@ -269,6 +401,25 @@ export class Vapen {
 }
 
 // ------------------------------------------------------------------ hjelpefunksjoner
+
+/** Hylser (messing) og lenker (mørke) i lufta og på bakken. */
+function tegnHylser(g, proj, pxm, hylser, nå) {
+  g.lineCap = "round";
+  for (const h of hylser) {
+    const τ = h.ligger ? 0 : Math.max(0, (nå - h.t0) / 1000);
+    const c = h.ligger ? h.pos : [h.pos[0] + h.vel[0] * τ, h.pos[1] + h.vel[1] * τ - 4.905 * τ * τ, h.pos[2] + h.vel[2] * τ];
+    if (!h.ligger && nå < h.t0) continue;
+    const θ = h.vinkel + (h.ligger ? 0 : h.spinn * τ);
+    const d = h.ligger ? [Math.cos(θ), 0, Math.sin(θ)] : [Math.cos(θ), Math.sin(θ * 0.7) * 0.6, Math.sin(θ)];
+    const l = Math.hypot(...d), hl = h.lengde / 2 / l;
+    const a = proj(c[0] - d[0] * hl, c[1] - d[1] * hl, c[2] - d[2] * hl), b = proj(c[0] + d[0] * hl, c[1] + d[1] * hl, c[2] + d[2] * hl);
+    if (!a || !b) continue;
+    const w = Math.max(1, h.tykkelse * pxm(c[2]));
+    g.strokeStyle = h.lenke ? "#2a2a27" : h.ligger ? "#a88a3e" : "#d0a74c";
+    g.lineWidth = w;
+    g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x + 0.01, b.y); g.stroke();
+  }
+}
 
 function lagRikosjett(treff) {
   const fart = Math.hypot(treff.vel.x, treff.vel.y, treff.vel.z) * (0.3 + Math.random() * 0.25);

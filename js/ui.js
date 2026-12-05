@@ -989,6 +989,7 @@ function settVåpen(id, logg = true) {
   if (!VÅPEN[id]) id = "mg3";
   skytter?.stoppIld();
   velgVåpen(id);
+  våpen.hylser = []; // hylser fra forrige våpen ryddes bort
   try { localStorage.setItem(VÅPEN_NØKKEL, id); } catch {}
   velg("#våpenvalg", id);
   $("#våpeninfo").textContent = `${AKTIVT.kaliber} · ${AKTIVT.kadens} skudd/min · ${AKTIVT.v0} m/s`;
