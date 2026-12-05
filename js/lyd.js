@@ -39,11 +39,11 @@ export class Lyd {
   }
 
   /** Spill et skudd om `forsinkelse` sekunder. */
-  skudd(forsinkelse = 0) {
+  skudd(forsinkelse = 0, hastighet = 1) {
     if (!this.ctx || !this.skuddBuffere.length) return;
     const src = this.ctx.createBufferSource();
     src.buffer = this.skuddBuffere[Math.floor(Math.random() * this.skuddBuffere.length)];
-    src.playbackRate.value = 0.95 + Math.random() * 0.1;
+    src.playbackRate.value = hastighet * (0.95 + Math.random() * 0.1); // lettere kaliber = lysere smell
     src.connect(this.tørr);
     src.connect(this.ekkoInn);
     src.start(this.ctx.currentTime + Math.max(0, forsinkelse));

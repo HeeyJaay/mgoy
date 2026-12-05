@@ -27,7 +27,7 @@
 //
 // Ser skytteren virkelige mål (fiender), legger han seg på målet nærmest meldt retning og avstand
 // med liten feil, så første salve kommer nær målet. Faller målet han skyter på, stanser han selv.
-import { gauss, løsElevasjon, rekkevidde } from "./ballistikk.js";
+import { gauss, løsElevasjon, rekkevidde, AKTIVT } from "./ballistikk.js";
 
 const MIN_AVSTAND = 30, MAKS_AVSTAND = 2000;
 
@@ -193,7 +193,7 @@ export class Skytter {
     } else if (virkning) {
       this.tilstand = "har_mål";
     } else {
-      this.ventPåMelding(antall * 60000 / 1150);
+      this.ventPåMelding(antall * 60000 / AKTIVT.kadens);
     }
   }
 
@@ -235,7 +235,7 @@ export class Skytter {
     bredde = Math.min(bMaks, Math.max(bMin, bredde));
     const n = sv.byger[0] + Math.floor(Math.random() * (sv.byger[1] - sv.byger[0] + 1));
     let retning = Math.random() < 0.5 ? 1 : -1, t = 0;
-    const skuddMs = 60000 / 1150;
+    const skuddMs = 60000 / AKTIVT.kadens;
     for (let i = 0; i < n; i++) {
       const fra = (midt - retning * bredde / 2) / D, til = (midt + retning * bredde / 2) / D;
       const antall = Math.round(rand(...sv.skudd_per_byge));

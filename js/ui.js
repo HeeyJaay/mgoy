@@ -9,6 +9,7 @@ import { startForbedringer } from "./forbedringer.js";
 import { Fiender, tegnStartlinje } from "./fiender.js";
 import { lastVåpenmodell } from "./modell3d.js";
 import { Grunnpunkter } from "./grunnpunkter.js";
+import { VÅPEN, AKTIVT, velgVåpen } from "./ballistikk.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -19,7 +20,6 @@ const terreng = new Terreng();
 const grunnpunkter = new Grunnpunkter();
 const lyd = new Lyd();
 const våpen = new Vapen({ perspektiv: () => terreng.perspektiv, lyd, underlag: (x, z) => terreng.bakkefarge(x, z) });
-lastVåpenmodell("assets/modeller/mg42/mg42").then((m) => { våpen.modell = m; tegnPåNytt(); });
 const fiender = new Fiender({
   lyd,
   underlag: (x, z) => terreng.bakkefarge(x, z),
@@ -981,6 +981,30 @@ $("#gjenta").addEventListener("click", () => { nullstillTosteg(); buss.send({ ty
 for (const f of doktrine.fareord) $("#fare").append(knapp(f.tekst.toUpperCase(), () => buss.send({ type: "fare", ord: f.id }), "fare"));
 $("#stans").addEventListener("click", () => buss.send({ type: "stans" }));
 
+// ---------------------------------------------------------------- våpenvalg
+// Skytterens våpen: ballistikk, kadens, sporlys, flamme og lyd (ballistikk.js: VÅPEN) og 3D-modell.
+const VÅPEN_NØKKEL = "mgoy.våpen";
+const modellbuffer = new Map(); // id -> Promise<VåpenModell|null>
+function settVåpen(id, logg = true) {
+  if (!VÅPEN[id]) id = "mg3";
+  skytter?.stoppIld();
+  velgVåpen(id);
+  try { localStorage.setItem(VÅPEN_NØKKEL, id); } catch {}
+  velg("#våpenvalg", id);
+  $("#våpeninfo").textContent = `${AKTIVT.kaliber} · ${AKTIVT.kadens} skudd/min · ${AKTIVT.v0} m/s`;
+  if (!modellbuffer.has(id)) modellbuffer.set(id, lastVåpenmodell(AKTIVT.modell));
+  våpen.modell = null; // tegnet pipe til modellen er lastet
+  modellbuffer.get(id).then((m) => { if (AKTIVT.id === id) { våpen.modell = m; tegnPåNytt(); } });
+  if (logg) leggTilLogg(formaterTid(performance.now() - buss.start), `Våpen: ${AKTIVT.navn} (${AKTIVT.kaliber})`, "fiende");
+  tegnPåNytt();
+}
+for (const v of Object.values(VÅPEN)) {
+  const b = knapp(v.navn, () => settVåpen(v.id));
+  b.dataset.v = v.id;
+  b.title = `${v.kaliber}, ${v.kadens} skudd/min`;
+  $("#våpenvalg").append(b);
+}
+
 // ---------------------------------------------------------------- grunnpunkter
 function visGrunnpunktliste() {
   const ol = $("#gp-liste");
@@ -1177,6 +1201,10 @@ $("#lyd").addEventListener("click", () => { lyd.init(); lyd.settPå(!lyd.på); o
 oppdaterLydknapp();
 
 startForbedringer({ knapp: $("#forbedringer"), dialog: $("#fb-dialog") });
+
+let lagretVåpen = "mg3";
+try { lagretVåpen = localStorage.getItem(VÅPEN_NØKKEL) ?? "mg3"; } catch {}
+settVåpen(lagretVåpen, false);
 
 // Eksponer for feilsøking og en senere talemodul (som kaller buss.send(..., "tale")).
 window.mgoy = { buss, terreng, doktrine, våpen, lyd, fiender, skytter };

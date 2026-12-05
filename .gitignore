@@ -2,3 +2,7 @@
 node_modules/
 .DS_Store
 Thumbs.db
+
+# Store kildemodeller (OBJ, 15–56 MB) holdes utenfor git – de konverterte .bin-filene er med.
+assets/modeller/m240/kilde/
+assets/modeller/m249/kilde/

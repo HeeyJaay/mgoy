@@ -36,8 +36,8 @@ og åpne http://localhost:8080.
 | `data/doktrine.json` | Kommandoord, rekkefølger, korreksjonssteg, svarfraser (**utkast – må kvalitetssikres**) |
 | `data/scenarioer/*.json` | Øvelser som hendelseskjeder |
 | `tools/serve.mjs` | Lokal utviklingsserver (+ API for forbedringsforslag) |
-| `tools/obj-til-modell.mjs` | Gjør om en OBJ-modell til `assets/modeller/…/*.json + *.bin` |
-| `assets/modeller/mg42/` | MG42-modell (kjøpt, med rettigheter); `kilde/` har original-OBJ |
+| `tools/obj-til-modell.mjs` | Gjør om OBJ-modellene (MG42, M240B, M249) til `assets/modeller/…/*.json + *.bin`: `node tools/obj-til-modell.mjs alle` |
+| `assets/modeller/` | Våpenmodeller (kjøpt, med rettigheter): `mg42/` (brukes for MG3), `m240/`, `m249/`. `kilde/` har original-OBJ; for M240 og M249 ligger den bare lokalt (for stor for git) |
 
 ## Kommandobuss
 

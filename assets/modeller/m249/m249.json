@@ -1,0 +1,28 @@
+{
+  "kilde": "m249_hp.obj",
+  "enhet": "m",
+  "hjørner": 142460,
+  "trekanter": 160445,
+  "buffere": {
+    "posisjon": {
+      "type": "Float32Array",
+      "offset": 0,
+      "lengde": 427380
+    },
+    "normal": {
+      "type": "Int16Array",
+      "offset": 1709520,
+      "lengde": 427380
+    },
+    "materiale": {
+      "type": "Uint8Array",
+      "offset": 2564280,
+      "lengde": 142460
+    },
+    "indeks": {
+      "type": "Uint32Array",
+      "offset": 2706740,
+      "lengde": 481335
+    }
+  }
+}

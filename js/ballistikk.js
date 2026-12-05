@@ -1,4 +1,4 @@
-// Ytre ballistikk for 7,62 × 51 mm fra MG-3, forenklet punktmassemodell.
+// Ytre ballistikk for våpnene skytteren kan ha (MG3, M240B, M249), forenklet punktmassemodell.
 //
 // Koordinater (meter): x = side (+ høyre), y = høyde over bakken, z = framover.
 // Akselerasjon: a = g − c·|v|·v  (kvadratisk luftmotstand).
@@ -6,15 +6,50 @@
 //   ~820 m/s ved munning, ~530 m/s på 500 m, ~340 m/s på 1000 m – i samme område som
 //   publiserte tabeller for standard ball-ammunisjon. Godt nok til å gi riktig
 //   flytid, banekrumning og nedslagsmønster i en visuell trener; ikke til skytetabeller.
+// 5,56 mm (M249) mister farten raskere: c ≈ 0,0013 gir ~915 m/s ved munning og ~480 m/s på 500 m.
+//
+// UTKAST: tallene er typiske verdier fra åpne kilder og må kvalitetssikres mot reglement.
 
-export const MG3 = {
-  v0: 820,              // m/s
-  luftmotstand: 0.00087, // 1/m
-  kadens: 1150,          // skudd/min (MG-3 med standard sluttstykke: 1000–1300)
-  sporlysBrenner: 900,   // m banelengde før sporlyset slukner
-  spredning: { side: 1.0e-3, høyde: 0.7e-3 }, // rad (1σ), bipod, liggende
-  klatring: 0.25e-3,     // rad per skudd – våpenet «klatrer» utover i salven
+export const VÅPEN = {
+  mg3: {
+    id: "mg3", navn: "MG3", kaliber: "7,62 × 51 mm", modell: "assets/modeller/mg42/mg42",
+    v0: 820, luftmotstand: 0.00087,
+    kadens: 1150,          // skudd/min (standard sluttstykke: 1000–1300)
+    sporlysBrenner: 900,   // m banelengde før sporlyset slukner
+    spredning: { side: 1.0e-3, høyde: 0.7e-3 }, // rad (1σ), bipod, liggende
+    klatring: 0.25e-3,     // rad per skudd – våpenet «klatrer» utover i salven
+    flamme: { lengde: 1, tunger: [3, 5] }, // munningsbrems med hull: tunger til sidene
+    lyd: 1,                // avspillingshastighet for skuddlyden
+  },
+  m240: {
+    id: "m240", navn: "M240B", kaliber: "7,62 × 51 mm", modell: "assets/modeller/m240/m240",
+    v0: 853, luftmotstand: 0.00087,
+    kadens: 750,           // 650–950
+    sporlysBrenner: 900,
+    spredning: { side: 0.9e-3, høyde: 0.65e-3 },
+    klatring: 0.2e-3,
+    flamme: { lengde: 0.6, tunger: [0, 0] }, // konisk flammedemper: kort, samlet flamme
+    lyd: 1.03,
+  },
+  m249: {
+    id: "m249", navn: "M249", kaliber: "5,56 × 45 mm", modell: "assets/modeller/m249/m249",
+    v0: 915, luftmotstand: 0.0013,
+    kadens: 800,           // 750–1000
+    sporlysBrenner: 800,
+    spredning: { side: 1.2e-3, høyde: 0.85e-3 },
+    klatring: 0.3e-3,
+    flamme: { lengde: 0.7, tunger: [4, 5] }, // slisset flammedemper: smale tunger
+    lyd: 1.22,
+  },
 };
+
+/** Våpenet skytteren har nå. Endres med velgVåpen(); samme objekt hele tiden, så importen er «levende». */
+export const AKTIVT = { ...VÅPEN.mg3 };
+export function velgVåpen(id) {
+  if (!VÅPEN[id]) return AKTIVT;
+  for (const k of Object.keys(AKTIVT)) delete AKTIVT[k];
+  return Object.assign(AKTIVT, VÅPEN[id]);
+}
 
 const G = 9.81;
 
@@ -22,7 +57,7 @@ const G = 9.81;
  * Simuler en bane til den treffer bakken (y = 0) eller tMaks er nådd.
  * Returnerer {punkter:[{t,x,y,z,s}], treff:{t,x,z,fart,vel}|null}. s = tilbakelagt banelengde.
  */
-export function simuler(pos, vel, { tMaks = 4, dt = 0.002, lagreHver = 0.004, c = MG3.luftmotstand } = {}) {
+export function simuler(pos, vel, { tMaks = 4, dt = 0.002, lagreHver = 0.004, c = AKTIVT.luftmotstand } = {}) {
   let { x, y, z } = pos;
   let vx = vel.x, vy = vel.y, vz = vel.z;
   let t = 0, s = 0, neste = lagreHver;
@@ -61,7 +96,7 @@ export function posVed(punkter, t) {
  * over bakken. Infinity hvis kulen ikke lander innen 8 s.
  */
 export function rekkevidde(h, el) {
-  const r = simuler({ x: 0, y: h, z: 0 }, { x: 0, y: MG3.v0 * Math.sin(el), z: MG3.v0 * Math.cos(el) },
+  const r = simuler({ x: 0, y: h, z: 0 }, { x: 0, y: AKTIVT.v0 * Math.sin(el), z: AKTIVT.v0 * Math.cos(el) },
     { tMaks: 8, dt: 0.004, lagreHver: 10 });
   return r.treff ? r.treff.z : Infinity;
 }

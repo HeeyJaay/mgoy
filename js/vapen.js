@@ -2,7 +2,7 @@
 // MG-pipa sett fra nr. 2, som ligger til venstre for skytteren på samme nivå.
 // All geometri er i meter (x høyre, y høyde over bakken, z framover) og projiseres
 // gjennom kalibreringens perspektivmodell, så pipe, kulebane og nedslag henger sammen.
-import { MG3, simuler, posVed, løsElevasjon, gauss } from "./ballistikk.js";
+import { AKTIVT as V, simuler, posVed, løsElevasjon, gauss } from "./ballistikk.js";
 
 // Nr. 2 ligger til venstre for skytteren: munningen er ~0,55 m til høyre for nr. 2s øyne og litt
 // under øyehøyde. Avstanden framover velges slik at munningen havner ved 82 % av bildebredden,
@@ -49,15 +49,15 @@ export class Vapen {
     const m = this.munning();
     if (!m || !this.legg(mål)) return 0;
     const { az, el } = this.retning;
-    const nå = performance.now(), intervall = 60000 / MG3.kadens, forsink = 60;
+    const nå = performance.now(), intervall = 60000 / V.kadens, forsink = 60;
     const sveipAz = (i) => sveip ? sveip[0] + (sveip[1] - sveip[0]) * (antall > 1 ? i / (antall - 1) : 0.5) : 0;
     this.sveip = sveip ? { t0: nå + forsink, t1: nå + forsink + (antall - 1) * intervall, az, fra: sveip[0], til: sveip[1] } : null;
     let drift = 0;
     for (let i = 0; i < antall; i++) {
       drift += gauss() * 0.3e-3;
-      const a = az + sveipAz(i) + drift + gauss() * MG3.spredning.side;
-      const e = el + i * MG3.klatring + gauss() * MG3.spredning.høyde;
-      const bane = simuler(m, { x: MG3.v0 * Math.cos(e) * Math.sin(a), y: MG3.v0 * Math.sin(e), z: MG3.v0 * Math.cos(e) * Math.cos(a) });
+      const a = az + sveipAz(i) + drift + gauss() * V.spredning.side;
+      const e = el + i * V.klatring + gauss() * V.spredning.høyde;
+      const bane = simuler(m, { x: V.v0 * Math.cos(e) * Math.sin(a), y: V.v0 * Math.sin(e), z: V.v0 * Math.cos(e) * Math.cos(a) });
       const sporlys = ++this.teller % 3 === 0;
       const s = { tStart: nå + forsink + i * intervall, bane, sporlys, frø: Math.random(), rikosjett: null };
       if (bane.treff) s.sprut = lagSprut(bane.treff, materialeFraFarge(this.underlag(bane.treff.x, bane.treff.z)), s.frø);
@@ -65,7 +65,7 @@ export class Vapen {
       s.slutt = s.tStart + Math.max((bane.treff?.t ?? bane.punkter.at(-1).t) * 1000 + STØV_MS, RØYK_MS)
         + (s.rikosjett ? s.rikosjett.punkter.at(-1).t * 1000 : 0);
       this.skudd.push(s);
-      this.lyd?.skudd((forsink + i * intervall) / 1000);
+      this.lyd?.skudd((forsink + i * intervall) / 1000, V.lyd);
     }
     return forsink + antall * intervall;
   }
@@ -228,7 +228,7 @@ export class Vapen {
       const a = nå - sk.tStart;
       if (a < 0 || a > FLAMME_MS) continue;
       const f = sk.frø, styrke = (1 - a / FLAMME_MS) * (0.55 + 0.45 * f);
-      const L = 0.1 + 0.18 * ((f * 7.3) % 1);              // flammelengde (m)
+      const L = (0.1 + 0.18 * ((f * 7.3) % 1)) * V.flamme.lengde; // flammelengde (m) – avhenger av munningsutstyret
       const A = proj(...P(0.005)), B = proj(...P(L)), M = proj(...P(L * 0.35));
       if (!A || !B || !M) continue;
       const k = pxm(P(0)[2]);
@@ -246,7 +246,8 @@ export class Vapen {
       g.quadraticCurveTo(M.x - nx * wm, M.y - ny * wm, A.x - nx * w0, A.y - ny * w0);
       g.closePath(); g.fill();
       // Tunger fra hullene i munningsbremsen
-      const n = 3 + Math.floor(f * 3);
+      const [t0, t1] = V.flamme.tunger;
+      const n = t1 ? t0 + Math.floor(f * (t1 - t0 + 1)) : 0;
       g.lineCap = "round";
       for (let i = 0; i < n; i++) {
         const θ = f * 9 + i * (2 * Math.PI / n);
@@ -285,7 +286,7 @@ const SPORLYS_TENNES_M = 3, SPORLYS_FULLT_M = 15;
 function tegnSporlys(g, proj, pxm, punkter, τ, sTillegg, styrke) {
   const hode = posVed(punkter, τ);
   const s = hode.s + sTillegg;
-  if (s > MG3.sporlysBrenner || s < SPORLYS_TENNES_M) return;
+  if (s > V.sporlysBrenner || s < SPORLYS_TENNES_M) return;
   const ledd = [];
   for (let i = 4; i >= 0; i--) {
     const q = posVed(punkter, Math.max(0, τ - SPORLYS_HALE * i / 4));
