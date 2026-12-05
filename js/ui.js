@@ -7,6 +7,7 @@ import { Lyd } from "./lyd.js";
 import { Vapen } from "./vapen.js";
 import { startForbedringer } from "./forbedringer.js";
 import { Fiender, tegnStartlinje } from "./fiender.js";
+import { lastVåpenmodell } from "./modell3d.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -16,6 +17,7 @@ const buss = new Kommandobuss(doktrine);
 const terreng = new Terreng();
 const lyd = new Lyd();
 const våpen = new Vapen({ perspektiv: () => terreng.perspektiv, lyd });
+lastVåpenmodell("assets/modeller/mg42/mg42").then((m) => { våpen.modell = m; tegnPåNytt(); });
 const fiender = new Fiender({
   lyd,
   påTreff: (soldat, igjen) => {

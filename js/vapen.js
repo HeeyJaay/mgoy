@@ -21,6 +21,7 @@ export class Vapen {
     this.teller = 0; // skudd totalt – hvert 3. er sporlys
     this.retning = { az: 0, el: 0 };
     this.visRetning = { az: 0, el: 0 };
+    this.modell = null; // 3D-modell (modell3d.js) – settes når den er lastet, ellers tegnes pipa for hånd
   }
 
   munning() {
@@ -138,48 +139,53 @@ export class Vapen {
       g.beginPath(); g.arc(q.x, q.y, (0.015 + a * 0.06) * pxm(z), 0, Math.PI * 2); g.fill();
     }
 
-    // Tobeinsstøtte (bipod) under jakkas fremre del
-    g.lineCap = "round";
-    for (const til of [-0.14, 0.14]) {
-      const a = proj(...P(-0.2, -JAKKE_R)), b = proj(...P(-0.13, -0.34, til));
-      const z = P(-0.18)[2];
-      if (!a || !b) continue;
-      g.strokeStyle = "#151515"; g.lineWidth = Math.max(2, 0.011 * pxm(z));
-      g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
-    }
-
     // Gresstue/kant i forgrunnen som våpenet står på (skjuler bipodføttene)
     tegnForgrunn(g, proj(...P(-0.13, -0.24, 0)), v);
 
-    // Kjølejakke med hull
-    sylinder(g, proj, pxm, P(-0.95), P(-0.10), JAKKE_R, ["#858a82", "#3a3d38", "#101110"]);
-    for (let u = -0.86; u <= -0.17; u += 0.062) {
-      for (const rad of [-0.42, 0.42]) {
-        const pt = P(u, rad * JAKKE_R * 1.6);
-        const q = proj(...pt), q2 = proj(...P(u + 0.02, rad * JAKKE_R * 1.6));
-        if (!q || !q2) continue;
-        const k = pxm(pt[2]);
-        g.fillStyle = "#030303";
-        g.beginPath();
-        g.ellipse(q.x, q.y, Math.max(1, 0.017 * k), Math.max(0.6, 0.0075 * k), Math.atan2(q2.y - q.y, q2.x - q.x), 0, Math.PI * 2);
-        g.fill();
-      }
-    }
-    // Siktekorn
-    {
-      const a = proj(...P(-0.15, JAKKE_R * 0.9)), b = proj(...P(-0.15, JAKKE_R + 0.03));
-      if (a && b) {
-        g.strokeStyle = "#111"; g.lineWidth = Math.max(2, 0.009 * pxm(P(-0.15)[2]));
+    if (this.modell) {
+      // Ekte 3D-modell (assets/modeller) – samme perspektiv, samme rekyl
+      this.modell.tegn(v, m, this.visRetning, { x: jx, y: jy });
+    } else {
+      // Tobeinsstøtte (bipod) under jakkas fremre del
+      g.lineCap = "round";
+      for (const til of [-0.14, 0.14]) {
+        const a = proj(...P(-0.2, -JAKKE_R)), b = proj(...P(-0.13, -0.34, til));
+        const z = P(-0.18)[2];
+        if (!a || !b) continue;
+        g.strokeStyle = "#151515"; g.lineWidth = Math.max(2, 0.011 * pxm(z));
         g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
       }
-    }
-    // Munningsbrems / flammedemper
-    sylinder(g, proj, pxm, P(-0.10), P(0), MUNNINGSBREMS_R, ["#4a4c48", "#222321", "#090909"]);
-    {
-      const q = proj(...P(0)), r = MUNNINGSBREMS_R * pxm(P(0)[2]);
-      if (q) {
-        g.fillStyle = "#1a1a1a"; g.beginPath(); g.ellipse(q.x, q.y, r * 0.35, r, 0, 0, Math.PI * 2); g.fill();
-        g.fillStyle = "#000"; g.beginPath(); g.ellipse(q.x, q.y, r * 0.15, r * 0.4, 0, 0, Math.PI * 2); g.fill();
+
+      // Kjølejakke med hull
+      sylinder(g, proj, pxm, P(-0.95), P(-0.10), JAKKE_R, ["#858a82", "#3a3d38", "#101110"]);
+      for (let u = -0.86; u <= -0.17; u += 0.062) {
+        for (const rad of [-0.42, 0.42]) {
+          const pt = P(u, rad * JAKKE_R * 1.6);
+          const q = proj(...pt), q2 = proj(...P(u + 0.02, rad * JAKKE_R * 1.6));
+          if (!q || !q2) continue;
+          const k = pxm(pt[2]);
+          g.fillStyle = "#030303";
+          g.beginPath();
+          g.ellipse(q.x, q.y, Math.max(1, 0.017 * k), Math.max(0.6, 0.0075 * k), Math.atan2(q2.y - q.y, q2.x - q.x), 0, Math.PI * 2);
+          g.fill();
+        }
+      }
+      // Siktekorn
+      {
+        const a = proj(...P(-0.15, JAKKE_R * 0.9)), b = proj(...P(-0.15, JAKKE_R + 0.03));
+        if (a && b) {
+          g.strokeStyle = "#111"; g.lineWidth = Math.max(2, 0.009 * pxm(P(-0.15)[2]));
+          g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
+        }
+      }
+      // Munningsbrems / flammedemper
+      sylinder(g, proj, pxm, P(-0.10), P(0), MUNNINGSBREMS_R, ["#4a4c48", "#222321", "#090909"]);
+      {
+        const q = proj(...P(0)), r = MUNNINGSBREMS_R * pxm(P(0)[2]);
+        if (q) {
+          g.fillStyle = "#1a1a1a"; g.beginPath(); g.ellipse(q.x, q.y, r * 0.35, r, 0, 0, Math.PI * 2); g.fill();
+          g.fillStyle = "#000"; g.beginPath(); g.ellipse(q.x, q.y, r * 0.15, r * 0.4, 0, 0, Math.PI * 2); g.fill();
+        }
       }
     }
 

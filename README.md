@@ -26,14 +26,17 @@ og åpne http://localhost:8080.
 | `js/skytter.js` | Simulert skytter: svarer, legger våpenet og skyter salver på kommando |
 | `js/ballistikk.js` | Kulebane for 7,62 mm (luftmotstand + tyngde), elevasjonsløser |
 | `js/vapen.js` | Salver, sporlys (hvert 3. skudd), nedslag, rikosjetter, MG-pipe og munningsflamme |
+| `js/modell3d.js` | 3D-modell av våpenet (WebGL) i samme perspektiv som scenen; faller tilbake til tegnet pipe |
 | `js/lyd.js` | Syntetisk skuddlyd med terrengekko (Web Audio, ingen lydfiler) |
 | `js/fiender.js` | Animerte fiendtlige soldater: kommer opp fra en tegnet startlinje, rykker fram i byks, skyter tilbake, faller ved treff |
-| `js/forbedringer.js` | Forbedringsforslag (knapp øverst til høyre), lagres lokalt i nettleseren |
+| `js/forbedringer.js` | Forbedringsforslag (knapp øverst til høyre), lagres i `data/forbedringer.json` via serveren, ellers i nettleseren |
 | `js/scenario.js` | Scenariomotor (stub) |
 | `js/aar.js` | Logg/AAR og eksport |
 | `data/doktrine.json` | Kommandoord, rekkefølger, korreksjonssteg, svarfraser (**utkast – må kvalitetssikres**) |
 | `data/scenarioer/*.json` | Øvelser som hendelseskjeder |
-| `tools/serve.mjs` | Lokal utviklingsserver |
+| `tools/serve.mjs` | Lokal utviklingsserver (+ API for forbedringsforslag) |
+| `tools/obj-til-modell.mjs` | Gjør om en OBJ-modell til `assets/modeller/…/*.json + *.bin` |
+| `assets/modeller/mg42/` | MG42-modell (kjøpt, med rettigheter); `kilde/` har original-OBJ |
 
 ## Kommandobuss
 
