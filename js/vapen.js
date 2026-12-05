@@ -278,22 +278,29 @@ function lagRikosjett(treff) {
     { tMaks: 0.4 + Math.random() * 0.7 });
 }
 
+// Sporlyset: en glødende strek (lysspor) med svak glorie. Bredden regnes i meter (ca. 3 cm kjerne),
+// men holdes mellom noen få piksler – så det ikke blir et tykt bånd like foran våpenet, og fortsatt
+// synes på lang avstand. Det tennes noen meter foran munningen og blir fullt synlig etter ~15 m.
+const SPORLYS_TENNES_M = 3, SPORLYS_FULLT_M = 15;
 function tegnSporlys(g, proj, pxm, punkter, τ, sTillegg, styrke) {
   const hode = posVed(punkter, τ);
-  if (hode.s + sTillegg > MG3.sporlysBrenner || hode.s < 2) return;
+  const s = hode.s + sTillegg;
+  if (s > MG3.sporlysBrenner || s < SPORLYS_TENNES_M) return;
   const ledd = [];
   for (let i = 4; i >= 0; i--) {
     const q = posVed(punkter, Math.max(0, τ - SPORLYS_HALE * i / 4));
+    if (q.s + sTillegg < SPORLYS_TENNES_M) continue; // halen starter der sporlyset tennes
     const pp = proj(q.x, q.y, q.z);
     if (pp) ledd.push(pp);
   }
   if (ledd.length < 2) return;
+  styrke *= Math.min(1, (s - SPORLYS_TENNES_M) / (SPORLYS_FULLT_M - SPORLYS_TENNES_M));
   const k = pxm(hode.z);
-  const bredde = Math.max(3.5, Math.min(16, 0.12 * k));
+  const bredde = Math.max(2.2, Math.min(5, 0.03 * k));
   const strek = () => { g.beginPath(); g.moveTo(ledd[0].x, ledd[0].y); for (const q of ledd.slice(1)) g.lineTo(q.x, q.y); g.stroke(); };
-  g.strokeStyle = `rgba(255,50,10,${0.35 * styrke})`; g.lineWidth = bredde * 3; strek();
+  g.strokeStyle = `rgba(255,50,10,${0.3 * styrke})`; g.lineWidth = Math.min(12, bredde * 2.6); strek();
   g.strokeStyle = `rgba(255,120,60,${0.9 * styrke})`; g.lineWidth = bredde; strek();
-  g.strokeStyle = `rgba(255,230,200,${styrke})`; g.lineWidth = Math.max(1.2, bredde * 0.4); strek();
+  g.strokeStyle = `rgba(255,230,200,${styrke})`; g.lineWidth = Math.max(1.1, bredde * 0.4); strek();
 }
 
 // ------------------------------------------------------------------ nedslag
