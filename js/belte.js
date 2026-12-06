@@ -17,10 +17,13 @@ const DEMPING = 0.985;         // luftmotstand per steg
 const RUNDER = 12;             // avstandsrunder per steg (stivhet)
 const FRIKSJON = 0.55;         // andel av sidefarten som tapes ved bakkekontakt per steg
 const MAKS_RYKKFART = 0.4;    // m/s – mest fart et ledd kan få av at båndet dras
+const HVILEFART = 0.05;       // m/s – et ledd på bakken som går saktere enn dette, blir liggende (statisk friksjon)
 
 export class Kjede {
   static følgLederen = true; // (kan slås av for feilsøking)
   static maks = 1.005;       // lengre enn dette: dras inn til delingen
+  static småFart = 1;        // andel av små rettinger som blir fart
+  static friksjon = true;    // statisk friksjon på bakken
   /**
    * @param {number} deling  avstand mellom leddene (m)
    * @param {object} o  { radius: høyde over bakken for et ledd som ligger (m), dras: båndet inn i våpenet }
@@ -78,7 +81,7 @@ export class Kjede {
    * Simuler fram til nå. anker() -> [x,y,z] for første ledd; hale() -> [x,y,z] | null for siste ledd
    * (festet i kassen), bakke = høyden på bakken (m).
    */
-  oppdater(dt, { anker = null, hale = null, bakke }) {
+  oppdater(dt, { anker = null, hale = null, bakke, dra = true }) {
     this.rest = Math.min(this.rest + dt, 0.1);
     let uro = 0;
     // Fri ende (ikke festet i kasse/kveil): et bånd med 15–20+ patroner er tungt og henger roligere;
@@ -97,11 +100,15 @@ export class Kjede {
         p[0] += vx; p[1] += vy - G * STEG * STEG; p[2] += vz;
       }
       const A = anker?.(), H = hale?.();
-      // Ledd i kveilen våkner når båndet foran dem er stramt
+      // Ledd som ligger i ro, våkner når båndet på en av sidene er stramt (dras i)
       for (let i = 1; i < n; i++) {
-        if (!this.sover[i] || this.sover[i - 1]) continue;
-        const a = this.p[i - 1], b = this.p[i];
-        if (Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) > this.deling * 1.01) this.sover[i] = false;
+        if (!this.sover[i]) continue;
+        const b = this.p[i];
+        for (const j of [i - 1, i + 1]) {
+          if (j < 0 || j >= n || this.sover[j]) continue;
+          const a = this.p[j];
+          if (Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) > this.deling * 1.01) { this.sover[i] = false; break; }
+        }
       }
       for (let r = 0; r < RUNDER; r++) {
         if (A) { this.p[0][0] = A[0]; this.p[0][1] = A[1]; this.p[0][2] = A[2]; }
@@ -135,15 +142,18 @@ export class Kjede {
       // ledd etter det foran (følg lederen), så et stramt bånd alltid drar resten med seg – også ledd
       // som ligger i ro i kveilen. Ved store rykk blir en liten del av flyttingen fart (ellers piskes båndet opp).
       if (A && this.dras && Kjede.følgLederen) {
-        // Festet i begge ender (kasse/kveil): gå fra matingen og fra halen, og fra matingen igjen
-        const pass = H ? [1, -1, 1, -1, 1, -1, 1] : [1];
+        // Mens våpenet drar og båndet er festet i begge ender (kasse/kveil): gå fra matingen og fra
+        // halen vekselvis. I hvile bare fra matingen – vekselvise pass gir små motsatte rettinger som
+        // aldri dør ut; strekk mot kveilen/kassen tas da opp ved at en patron til løftes ut.
+        // (I hvile retter passene bare store strekk, så de ikke gir evig dirring – se under.)
+        const pass = H ? (dra ? [1, -1, 1, -1, 1, -1, 1] : [1, -1, 1]) : [1];
         for (const retning of pass) {
           const fra = retning > 0 ? 1 : n - 2, til = retning > 0 ? (H ? n - 1 : n) : 0;
           for (let i = fra; retning > 0 ? i < til : i > til; i += retning) {
             const a = this.p[i - retning], b = this.p[i]; // a = leddet vi følger, b = det som dras
             const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
             const l = Math.hypot(dx, dy, dz);
-            if (l <= this.deling * Kjede.maks) continue;
+            if (l <= this.deling * (dra ? Kjede.maks : 1.08)) continue; // i hvile: bare store strekk
             if (this.sover[i]) {
               // Ligger i ro på bakken: løftes først når det blir dratt i – og da med en gang
               if (retning < 0 || l <= this.deling * 1.01) continue;
@@ -166,22 +176,23 @@ export class Kjede {
             // Små rettinger blir fart som vanlig (det motvirker tyngden, så båndet kommer til ro).
             // Store rykk gir høyst MAKS_RYKKFART – ellers slenges ledd som dras langt på én gang.
             const lm = Math.abs(mx) + Math.abs(my) + Math.abs(mz);
-            const fart = lm > 0.002 ? Math.min(1, (tung ? 0.5 : 1) * MAKS_RYKKFART * STEG / lm) : 1;
+            const fart = lm > 0.002 ? Math.min(1, (tung ? 0.5 : 1) * MAKS_RYKKFART * STEG / lm) : Kjede.småFart;
             const q = this.q[i];
             q[0] -= mx * (1 - fart); q[1] -= my * (1 - fart); q[2] -= mz * (1 - fart);
             this.sover[i] = false;
           }
         }
       }
-      // Bånd med fri ende: patronene som har lagt seg i ro på bakken ytterst, blir liggende (som i kveilen)
-      // til båndet løfter dem – ellers dras hele den liggende delen med og slår rundt.
-      if (this.dras && A && !H) {
-        const gulv = bakke + this.radius + 0.0008;
-        for (let i = n - 1; i >= 4; i--) {
+      // Statisk friksjon: patroner som ligger på bakken og nesten står stille, blir liggende (som i
+      // kveilen) til båndet faktisk drar i dem. Ellers flytter avstandskontrollen dem litt fram og tilbake
+      // hvert steg – særlig når båndet er festet i begge ender – og båndet slutter aldri å svinge.
+      if (this.dras && A && Kjede.friksjon) {
+        const gulv = bakke + this.radius + 0.0008, siste = H ? n - 2 : n - 1;
+        for (let i = 4; i <= siste; i++) {
           if (this.sover[i]) continue;
-          if (i < n - 1 && !this.sover[i + 1]) break;
           const p = this.p[i], q = this.q[i];
-          if (p[1] > gulv || Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) + Math.abs(p[2] - q[2]) > 0.03 * STEG) break;
+          if (p[1] > gulv) continue;
+          if (Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) + Math.abs(p[2] - q[2]) > HVILEFART * STEG) continue;
           this.sover[i] = true; q[0] = p[0]; q[1] = p[1]; q[2] = p[2];
         }
       }

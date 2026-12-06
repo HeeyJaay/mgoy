@@ -306,20 +306,23 @@ export class Vapen {
    */
   leggKveil(R, F, bakke) {
     const mt = V.mating, pt = V.patron;
-    const bunn = (x, z, lag) => { const p = R.punkt(x, 0, z); p[1] = bakke + pt.diameter / 2 + lag * pt.diameter * 0.95; return p; };
+    // Lagene ligger oppå hverandre med litt klaring, så patronene ikke går gjennom hverandre
+    const bunn = (x, z, lag) => { const p = R.punkt(x, 0, z); p[1] = bakke + pt.diameter / 2 + lag * pt.diameter * 1.08; return p; };
     const foldLengde = 0.26, perFold = Math.floor(foldLengde / pt.deling);
     const folder = Math.max(1, Math.ceil(this.igjen / perFold) + 1);
-    // Kveilen ligger til venstre for våpenet; foldene går på tvers (langs x), så patronene peker framover
-    const x0 = mt.x - 0.18, x1 = x0 - foldLengde, kz = mt.z + 0.06;
+    // Kveilen ligger rett til venstre for matingen; foldene går på tvers (langs x), så patronene peker
+    // framover. Øverste fold ender ved x0 (nærmest våpenet), der båndet går av stabelen og opp i matingen
+    // – så det ikke går langs bakken under eller gjennom stabelen.
+    const x0 = mt.x - 0.09, x1 = x0 - foldLengde, kz = mt.z + 0.02;
     const bane = [];
     for (let f = 0; f < folder; f++) {
-      const z = kz + (f % 2) * 0.01, ut = f % 2 === 0;
-      bane.push(bunn(ut ? x0 : x1, z, f), bunn(ut ? x1 : x0, z, f));
+      const motVåpenet = (folder - 1 - f) % 2 === 0; // øverste fold går mot våpenet
+      bane.push(bunn(motVåpenet ? x1 : x0, kz, f), bunn(motVåpenet ? x0 : x1, kz, f));
     }
     bane.reverse(); // båndet tas fra toppen
     // Det hengende stykket: fra matingen ned til der båndet går av kveilen
     const topp = bane[0];
-    const ned = R.punkt(mt.x - 0.1, 0, mt.z + 0.03); ned[1] = topp[1] + 0.05;
+    const ned = R.punkt(mt.x - 0.06, 0, mt.z + 0.02); ned[1] = topp[1] + 0.06;
     const heng = Math.hypot(ned[0] - F[0], ned[1] - F[1], ned[2] - F[2]) + Math.hypot(topp[0] - ned[0], topp[1] - ned[1], topp[2] - ned[2]);
     // Uten slakk: tyngden drar båndet ned, og da løftes flere patroner av kveilen til det henger fritt
     const henger = Math.min(this.igjen, Math.max(4, Math.floor(heng / pt.deling) + 1));
@@ -371,9 +374,12 @@ export class Vapen {
       const kveilFeste = this.kveil?.feste;
       const hale = K && iKassen > 0 ? () => K : kveilFeste ? () => kveilFeste : null;
       const r = rist();
-      beveger = inn.oppdater(dt, { anker: () => [F[0] + r[0], F[1] + r[1], F[2] + r[2]], hale, bakke }) || beveger;
-      // Strammes båndet mot kveilen/kassen, løftes neste patron av kveilen eller dras ut av kassen
-      for (let ekstra = 0; ekstra < 3 && inn.haleStrekk > 1.04; ekstra++) {
+      // Avstandskontrollen (følg lederen) trengs bare når matingen drar: under skyting og like etter
+      const dra = nå === null || nå - this.sisteAvfyring < 400;
+      beveger = inn.oppdater(dt, { anker: () => [F[0] + r[0], F[1] + r[1], F[2] + r[2]], hale, bakke, dra }) || beveger;
+      // Strammes båndet mot kveilen/kassen mens matingen drar, løftes neste patron av kveilen eller dras
+      // ut av kassen (i hvile vikles ikke kveilen av av seg selv)
+      for (let ekstra = 0; ekstra < 12 && (dra || dtFast) && inn.haleStrekk > 1.04; ekstra++) {
         const kv = this.kveil;
         if (kv && kv.brukt < kv.punkter.length) {
           const pos = kv.punkter[kv.brukt];
