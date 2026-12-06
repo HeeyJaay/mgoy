@@ -47,6 +47,8 @@ const tilstand = {
   gp: { valgt: null, klokke: 12, avstand: 100, pekt: null, vis: [], visTil: 0 }, // målangivelse fra grunnpunkt
   // Skisse: kart ovenfra med grunnpunktene. plasser = {id, hvor: "bilde"|"skisse"} mens et grunnpunkt plasseres.
   skisse: { på: false, maksM: null, plasser: null },
+  // HK416 (nr. 2 dekker mens MG-en lader): sikte = rødpunktet i CSS-piksler på lerretet
+  rifle: { på: false, mag: 30, byttTil: 0, sikte: null, rekyl: 0 },
 };
 
 // ---------------------------------------------------------------- canvas/visning
@@ -110,6 +112,12 @@ function løkke() {
   if (våpen.oppdater(nå)) skitten = true;
   if (fiender.oppdater(nå, våpen.skudd)) skitten = true;
   if (fiender.soldater.length && nå - (løkke.statusT ?? 0) > 500) { løkke.statusT = nå; oppdaterFiendeStatus(); }
+  if (nå - (løkke.ammoT ?? 0) > 150) { løkke.ammoT = nå; oppdaterAmmo(); }
+  const rf = tilstand.rifle;
+  if (rf.på && (rf.rekyl > 0.01 || (rf.byttTil && nå >= rf.byttTil))) {
+    rf.rekyl *= 0.82; skitten = true;
+    if (rf.byttTil && nå >= rf.byttTil) { rf.byttTil = 0; rf.mag = 30; }
+  }
   if (tilstand.boble && performance.now() > tilstand.boble.til) { tilstand.boble = null; skitten = true; }
   if (blikkAktiv()) {
     // Hodet glir mot der musa peker
@@ -166,6 +174,7 @@ function tegn() {
   }
   g.restore();
   if (tilstand.hånd && tilstand.modus === "øv" && !kikkertAktiv()) tegnHånd(tilstand.hånd);
+  if (tilstand.rifle.på && tilstand.modus === "øv" && !kikkertAktiv()) tegnRifle();
 
   if (kikkertAktiv() && p.kalibrert) tegnKikkert(p);
   if (tilstand.boble) tegnBoble(tilstand.boble.tekst);
@@ -554,6 +563,7 @@ lerret.addEventListener("pointerdown", (ev) => {
   if (tilstand.modus === "øv") {
     if (tilstand.fiende.tegner) startLinje(ev);
     else if (kikkertAktiv()) startPanorering(ev);
+    else if (tilstand.rifle.på && ev.button === 0) skytRifle(ev);
     else startBlikk(ev);
     return;
   }
@@ -567,6 +577,7 @@ lerret.addEventListener("pointermove", (ev) => {
   if (linjeDrar) flyttLinje(ev);
   if (panorering) panorer(ev);
   if (blikkDra) draBlikk(ev);
+  if (tilstand.rifle.på) { const r = lerret.getBoundingClientRect(); tilstand.rifle.sikte = { x: ev.clientX - r.left, y: ev.clientY - r.top }; tegnPåNytt(); }
   if (skisseDra) skisseFlytt(ev);
 });
 // Høyre museknapp brukes til å se rundt – ingen kontekstmeny over bildet
@@ -804,6 +815,7 @@ function oppdaterSceneknapper() {
   const øv = tilstand.modus === "øv", gpSteg = tilstand.modus === "kalibrer" && tilstand.kalSteg === "grunnpunkter";
   $("#sceneknapper").hidden = !(øv || gpSteg);
   $("#se-rundt").hidden = !øv || tilstand.skisse.på;
+  $("#hk416").hidden = !øv || tilstand.skisse.på;
   $("#kikkert").hidden = !øv || tilstand.skisse.på;
   if (!øv || tilstand.skisse.på) $("#kikkert-zoom").hidden = true;
   else $("#kikkert-zoom").hidden = !tilstand.kikkert.på;
@@ -1006,6 +1018,92 @@ for (const v of Object.values(VÅPEN)) {
   $("#våpenvalg").append(b);
 }
 
+// ---------------------------------------------------------------- HK416 (nr. 2 dekker)
+// Rødpunktsikte som følger musa; venstreklikk skyter ett skudd (5,56 mm) fra nr. 2s øyehøyde.
+// Magasin på 30; tomt magasin byttes på 2,5 s. Høyre museknapp ser fortsatt rundt.
+function settRifle(på) {
+  const rf = tilstand.rifle;
+  rf.på = på;
+  if (på && !rf.sikte) rf.sikte = { x: fit.b * 0.5, y: fit.h * 0.5 };
+  if (på) tilstand.hånd = null;
+  $("#hk416").classList.toggle("aktiv", på);
+  oppdaterAmmo();
+  tegnPåNytt();
+}
+function skytRifle(ev) {
+  const rf = tilstand.rifle, nå = performance.now();
+  if (rf.byttTil) return;
+  if (rf.mag <= 0) { rf.byttTil = nå + 2500; visHint("Bytter magasin …", 2400); return; }
+  const r = lerret.getBoundingClientRect();
+  rf.sikte = { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  const b = tilBildekoord(ev);
+  if (våpen.rifleskudd(b)) {
+    rf.mag--; rf.rekyl = 1;
+    if (rf.mag === 0) { rf.byttTil = nå + 2500; visHint("Tomt magasin – bytter …", 2400); }
+  }
+  oppdaterAmmo();
+  tegnPåNytt();
+}
+/** Rifla sett bakfra over skulderen, med rødpunktsiktet der du sikter. */
+function tegnRifle() {
+  const rf = tilstand.rifle;
+  if (!rf.sikte) return;
+  const U = Math.min(fit.b, fit.h), k = rf.rekyl;
+  const S = { x: rf.sikte.x + k * U * 0.01, y: rf.sikte.y - k * U * 0.05 }; // rekylen løfter sikte og våpen
+  const R = U * 0.085; // siktets ytre radius
+  g.save();
+  // Kolbe/kasse: fra siktet ned mot nederste bildekant (rifla holdes på høyre skulder)
+  const bunn = fit.h + 20, bx = S.x + U * 0.05;
+  g.fillStyle = "#1b1c1a"; g.strokeStyle = "#000"; g.lineWidth = 2;
+  g.beginPath();
+  g.moveTo(S.x - R * 0.55, S.y + R * 0.9);
+  g.lineTo(S.x + R * 0.55, S.y + R * 0.9);
+  g.lineTo(bx + U * 0.16, bunn);
+  g.lineTo(bx - U * 0.16, bunn);
+  g.closePath(); g.fill(); g.stroke();
+  // Skinne (rail) med tverrspor
+  g.fillStyle = "#2a2b28";
+  g.fillRect(S.x - R * 0.45, S.y + R * 0.75, R * 0.9, U * 0.05);
+  g.strokeStyle = "#111"; g.lineWidth = 1;
+  for (let i = 0; i < 5; i++) { const y = S.y + R * 0.8 + i * U * 0.01; g.beginPath(); g.moveTo(S.x - R * 0.45, y); g.lineTo(S.x + R * 0.45, y); g.stroke(); }
+  // Ladehendel bak
+  g.fillStyle = "#151614"; g.fillRect(S.x - R * 0.7, S.y + R * 1.4, R * 1.4, R * 0.18);
+  // Rødpunktsiktet sett bakfra: rør med linse
+  g.lineWidth = R * 0.32; g.strokeStyle = "#111211";
+  g.beginPath(); g.arc(S.x, S.y, R * 0.84, 0, Math.PI * 2); g.stroke();
+  g.lineWidth = 2; g.strokeStyle = "#3b3d39";
+  g.beginPath(); g.arc(S.x, S.y, R * 0.68, 0, Math.PI * 2); g.stroke();
+  g.fillStyle = "rgba(120,170,200,.08)"; // svak toning i linsa
+  g.beginPath(); g.arc(S.x, S.y, R * 0.68, 0, Math.PI * 2); g.fill();
+  // Feste og justeringsskruer
+  g.fillStyle = "#1a1b19"; g.fillRect(S.x - R * 0.35, S.y + R * 0.6, R * 0.7, R * 0.25);
+  g.fillRect(S.x + R * 0.95, S.y - R * 0.18, R * 0.25, R * 0.36);
+  // Rødpunktet
+  const gl = g.createRadialGradient(S.x, S.y, 0, S.x, S.y, 9);
+  gl.addColorStop(0, "rgba(255,40,30,.9)"); gl.addColorStop(1, "rgba(255,0,0,0)");
+  g.fillStyle = gl; g.beginPath(); g.arc(S.x, S.y, 9, 0, Math.PI * 2); g.fill();
+  g.fillStyle = "#ff3a2a"; g.beginPath(); g.arc(S.x, S.y, 2.2, 0, Math.PI * 2); g.fill();
+  // Munningsflamme ved skudd (kort)
+  if (k > 0.6) {
+    g.globalCompositeOperation = "lighter";
+    const f = g.createRadialGradient(S.x, S.y - R * 1.3, 0, S.x, S.y - R * 1.3, R * 0.6 * k);
+    f.addColorStop(0, "rgba(255,220,140,.7)"); f.addColorStop(1, "rgba(255,120,30,0)");
+    g.fillStyle = f; g.beginPath(); g.arc(S.x, S.y - R * 1.3, R * 0.6 * k, 0, Math.PI * 2); g.fill();
+  }
+  g.restore();
+  // Magasin
+  merkelapp(rf.byttTil ? "HK416 · bytter magasin …" : `HK416 · ${rf.mag}/30`, 16, fit.h - 70, "left", 16);
+}
+$("#hk416").addEventListener("click", () => settRifle(!tilstand.rifle.på));
+
+function oppdaterAmmo() {
+  const el = $("#ammo");
+  if (!el) return;
+  const tekst = skytter?.lader ? `Ammunisjon: 0/${AKTIVT.ammunisjon} – lader om …` : `Ammunisjon: ${våpen.igjen}/${AKTIVT.ammunisjon}`;
+  if (el.textContent !== tekst) el.textContent = tekst;
+  el.classList.toggle("adv", !!skytter?.lader || våpen.igjen <= 20);
+}
+
 // ---------------------------------------------------------------- grunnpunkter
 function visGrunnpunktliste() {
   const ol = $("#gp-liste");
@@ -1175,6 +1273,12 @@ buss.på("*", (_k, post) => {
 var skytter = new Skytter(buss, doktrine, {
   våpen,
   fiender,
+  påLading: (lader) => {
+    // MG-en er tom: nr. 2 får opp HK416 og dekker til skytteren melder klar
+    settRifle(lader);
+    leggTilLogg(formaterTid(performance.now() - buss.start), lader ? "MG tom – nr. 2 dekker med HK416" : "MG klar – nr. 2 tar ned HK416", "fiende");
+    if (lader) visHint("MG-en lader! Du dekker med HK416: sikt med musa, venstreklikk for å skyte", 4000);
+  },
   påSvar: (tekst) => {
     leggTilLogg(formaterTid(performance.now() - buss.start), `Skytter: ${tekst}`, "svar");
     tilstand.boble = { tekst, til: performance.now() + 2500 };

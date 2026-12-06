@@ -23,12 +23,14 @@ const MODELLER = {
   m240: {
     kilde: "assets/modeller/m240/kilde/cha_m240_complete.obj", ut: "assets/modeller/m240/m240",
     grupper: ["1.002_Cylinder.030"], skala: 1, framover: "+z",
+    fjernBånd: { z: [-0.82, -0.5] }, // det faste båndet i modellen – appen tegner et animert bånd selv
   },
   // M249 (3ds Max, centimeter, y opp, munningen mot −z). Ingen normaler i fila – regnes ut.
   // Svært detaljert (340 000 flater), så den forenkles med et rutenett på 1,5 mm.
   m249: {
     kilde: "assets/modeller/m249/kilde/m249_hp.obj", ut: "assets/modeller/m249/m249",
     skala: 0.01, framover: "-z", rutenett: 0.0015,
+    fjernBånd: { z: [-0.8, -0.45] },
   },
 };
 
@@ -86,6 +88,35 @@ async function konverter(id) {
     akse = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
   }
   const flytt = (p) => [p[0] - akse.x, p[1] - akse.y, p[2] - munning];
+
+  // ---- 2b. Fjern det faste patronbåndet (valgfritt): små, løse deler (patroner, lenker) i området ved
+  // matingen. Finner sammenhengende deler (felles hjørner) og dropper dem som er på størrelse med en
+  // patron eller lenke og ligger til venstre for/over løpets akse.
+  let fjernet = 0;
+  if (M.fjernBånd) {
+    const forelder = new Map();
+    const finn = (a) => { let r = a; while (forelder.get(r) !== r) r = forelder.get(r); let x = a; while (forelder.get(x) !== r) { const n = forelder.get(x); forelder.set(x, r); x = n; } return r; };
+    for (const f of flater) for (const i of f.v) if (!forelder.has(i)) forelder.set(i, i);
+    for (const f of flater) { const r0 = finn(f.v[0]); for (const i of f.v) { const r = finn(i); if (r !== r0) forelder.set(r, r0); } }
+    const boks = new Map();
+    for (const i of forelder.keys()) {
+      const r = finn(i), p = flytt(T(i));
+      let b = boks.get(r); if (!b) boks.set(r, b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+      for (let k = 0; k < 3; k++) { b[k] = Math.min(b[k], p[k]); b[k + 3] = Math.max(b[k + 3], p[k]); }
+    }
+    const [z0, z1] = M.fjernBånd.z;
+    const bort = new Set();
+    for (const [r, b] of boks) {
+      const dx = b[3] - b[0], dy = b[4] - b[1], dz = b[5] - b[2];
+      const liten = dz < 0.085 && Math.max(dx, dy) < 0.045 && Math.min(dx, dy) < 0.022;
+      const ved = b[2] > z0 && b[5] < z1 && (b[0] + b[3]) / 2 < 0.01;
+      if (liten && ved) bort.add(r);
+    }
+    const før = flater.length;
+    for (let i = flater.length - 1; i >= 0; i--) if (bort.has(finn(flater[i].v[0]))) flater.splice(i, 1);
+    fjernet = før - flater.length;
+    brukt.clear(); for (const f of flater) for (const i of f.v) brukt.add(i);
+  }
 
   // ---- 3. Forenkling (valgfritt): slå sammen hjørner i et rutenett
   let pos = new Map(); // kildeindeks -> [x,y,z] (transformert)
@@ -180,7 +211,7 @@ async function konverter(id) {
 
   const min = [Infinity, Infinity, Infinity], maks = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < ut.pos.length; i++) { const k = i % 3; min[k] = Math.min(min[k], ut.pos[i]); maks[k] = Math.max(maks[k], ut.pos[i]); }
-  console.log(`${id}: ${antall} hjørner, ${ut.idx.length / 3} trekanter, ${(offset / 1024 / 1024).toFixed(2)} MB, ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  console.log(`${id}: ${antall} hjørner, ${ut.idx.length / 3} trekanter, ${(offset / 1024 / 1024).toFixed(2)} MB, ${((Date.now() - t0) / 1000).toFixed(1)} s` + (fjernet ? ` (fjernet ${fjernet} flater bånd)` : ""));
   console.log(`  utstrekning (m): x ${min[0].toFixed(3)}…${maks[0].toFixed(3)}  y ${min[1].toFixed(3)}…${maks[1].toFixed(3)}  z ${min[2].toFixed(3)}…${maks[2].toFixed(3)}`);
 }
 

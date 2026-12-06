@@ -101,6 +101,9 @@
     "skyt": ["Skyter!", "Begynner å skyte."],
     "gjenta": ["Gjentar.", "Samme sted."],
     "spør_korreksjon": ["Korrigering?", "Hvor er nedslagene?"],
+    "tomt": ["Tomt! Lader om!", "Tomt – lader!"],
+    "lader": ["Lader!", "Lader om – vent!"],
+    "klar": ["Klar!", "MG klar!"],
     "så_i_lendet": ["Følger.", "Ser."],
     "grunnpunkt": ["Sett grunnpunkt.", "Sett."],
     "grunnpunkt_ikke_sett": ["Ser ikke grunnpunktet!"]

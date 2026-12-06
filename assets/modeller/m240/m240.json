@@ -1,28 +1,28 @@
 {
   "kilde": "cha_m240_complete.obj",
   "enhet": "m",
-  "hjørner": 21546,
-  "trekanter": 20082,
+  "hjørner": 15674,
+  "trekanter": 14588,
   "buffere": {
     "posisjon": {
       "type": "Float32Array",
       "offset": 0,
-      "lengde": 64638
+      "lengde": 47022
     },
     "normal": {
       "type": "Int16Array",
-      "offset": 258552,
-      "lengde": 64638
+      "offset": 188088,
+      "lengde": 47022
     },
     "materiale": {
       "type": "Uint8Array",
-      "offset": 387828,
-      "lengde": 21546
+      "offset": 282132,
+      "lengde": 15674
     },
     "indeks": {
       "type": "Uint16Array",
-      "offset": 409376,
-      "lengde": 60246
+      "offset": 297808,
+      "lengde": 43764
     }
   }
 }

@@ -22,9 +22,14 @@ export const VÅPEN = {
     lyd: 1,                // avspillingshastighet for skuddlyden
     // Mating og utkast, i modellens koordinater (m, origo i munningen, x høyre, y opp, z framover).
     // Båndet kommer inn fra venstre; uten kasse henger det ned mot bakken.
+    // MG3 bruker DM1: et sammenhengende stålbånd (50 patroner) som ikke går i stykker – det tomme
+    // båndet kommer ut på høyre side (båndUt). Hylsene faller ut under våpenet.
     patron: { type: "7.62", lengde: 0.071, diameter: 0.012, hylse: 0.051, deling: 0.0127 },
     mating: { x: -0.045, y: 0.02, z: -0.70, kasse: null },
-    utkast: { x: 0, y: -0.05, z: -0.72, retning: "ned" }, lenker: "høyre",
+    utkast: { x: 0, y: -0.05, z: -0.72, retning: "ned" },
+    bånd: "dm1", båndUt: { x: 0.045, y: 0.02, z: -0.70 }, lenker: null,
+    ammunisjon: 200, seksjon: 50, // 200-skuddsbånd skjøtt sammen av 4 × 50, ligger i kveil på bakken
+    omlading_s: [8, 12],
   },
   m240: {
     id: "m240", navn: "M240B", kaliber: "7,62 × 51 mm", modell: "assets/modeller/m240/m240",
@@ -36,8 +41,12 @@ export const VÅPEN = {
     flamme: { lengde: 0.6, tunger: [0, 0] }, // konisk flammedemper: kort, samlet flamme
     lyd: 1.03,
     patron: { type: "7.62", lengde: 0.071, diameter: 0.012, hylse: 0.051, deling: 0.0127 },
-    mating: { x: -0.035, y: 0.03, z: -0.66, kasse: { x: -0.11, y: 0.035 } },
-    utkast: { x: 0, y: -0.06, z: -0.64, retning: "ned" }, lenker: "høyre",
+    // Fra modellen: båndet går fra kassens åpning (oppe til høyre på kassen) skrått opp til matebordet
+    mating: { x: -0.01, y: 0.017, z: -0.66, kasse: { x: -0.115, y: -0.03 }, slakk: 1.15 },
+    // M13-lenker som løsner: hylsene ut under, lenkene ut på høyre side (motsatt av matingen)
+    utkast: { x: 0, y: -0.06, z: -0.64, retning: "ned" },
+    bånd: "m13", lenker: { x: 0.04, y: 0.03, z: -0.66, retning: "høyre" },
+    ammunisjon: 100, omlading_s: [8, 12], // 100-skuddskasse
   },
   m249: {
     id: "m249", navn: "M249", kaliber: "5,56 × 45 mm", modell: "assets/modeller/m249/m249",
@@ -49,8 +58,12 @@ export const VÅPEN = {
     flamme: { lengde: 0.7, tunger: [4, 5] }, // slisset flammedemper: smale tunger
     lyd: 1.22,
     patron: { type: "5.56", lengde: 0.057, diameter: 0.0096, hylse: 0.045, deling: 0.0115 },
-    mating: { x: -0.04, y: 0.03, z: -0.63, kasse: { x: -0.08, y: 0.01 } },
-    utkast: { x: 0.04, y: 0, z: -0.60, retning: "høyre" }, lenker: "høyre",
+    // Fra modellen: båndet går opp langs venstre side av kassen og inn i matingen
+    mating: { x: -0.035, y: 0.035, z: -0.63, kasse: { x: -0.087, y: -0.06 }, slakk: 1.1 },
+    // M27-lenker: hylsene ut av utkastsåpningen på høyre side, lenkene faller ut under
+    utkast: { x: 0.04, y: 0, z: -0.60, retning: "høyre" },
+    bånd: "m27", lenker: { x: 0, y: -0.05, z: -0.63, retning: "ned" },
+    ammunisjon: 200, omlading_s: [7, 10], // 200-skuddskasse
   },
 };
 

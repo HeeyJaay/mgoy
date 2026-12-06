@@ -23,6 +23,8 @@
 //   grunnpunkt  -> legger våpenet på grunnpunktet, «Sett grunnpunkt.»
 //   gp_mål      -> mål angitt fra grunnpunkt (klokke + avstand fra grunnpunktet): leter der,
 //                  «Sett!» + innskytingssalve hvis han ser målet, ellers «Ser ikke målet!»
+//   (tomt)      -> båndet/kassen er tom: «Tomt! Lader om!», lader om (8–12 s) og melder «Klar!».
+//                  Mens han lader, svarer han «Lader!» på ildkommandoer.
 //   stans/fare  -> stanser ilden
 //
 // Ser skytteren virkelige mål (fiender), legger han seg på målet nærmest meldt retning og avstand
@@ -36,9 +38,12 @@ const INNSKYTING_SKUDD = [4, 6];
 const VIRKNING_SKUDD = [14, 22]; // «PÅ» gir ekstra lange byger
 
 export class Skytter {
-  constructor(buss, doktrine, { påSvar, våpen, fiender } = {}) {
+  constructor(buss, doktrine, { påSvar, våpen, fiender, påLading } = {}) {
     this.doktrine = doktrine;
     this.påSvar = påSvar ?? (() => {});
+    this.påLading = påLading ?? (() => {}); // (lader: bool) – brukes til at nr. 2 dekker med HK416
+    this.lader = false;
+    if (våpen) våpen.påTomt = () => this.tomt();
     this.våpen = våpen;
     this.fiender = fiender;
     this.mål = null;        // soldaten skytteren skyter på (hvis han ser en)
@@ -54,6 +59,15 @@ export class Skytter {
     if (!post.gyldig) return;
     this.avbrytVenting();
     this.venteganger = 0;
+    if (this.lader && ILDKOMMANDOER.has(k.type)) {
+      // Kan ikke skyte mens han lader – men tar imot målet så han er klar
+      if (k.type === "målmelding") {
+        const soldat = this.finnMål(klokkeTilRad(k.retning), k.avstand);
+        if (soldat) this.leggPå(soldat);
+      }
+      this.svar("lader", rand(300, 500));
+      return;
+    }
     switch (k.type) {
       case "målmelding": {
         this.stoppIld();
@@ -352,6 +366,23 @@ export class Skytter {
     h.retning = fortegn;
   }
 
+  /** Båndet/kassen er tom: stans, lad om og meld klar. */
+  tomt() {
+    if (this.lader) return;
+    this.stoppIld();
+    this.lader = true;
+    this.påLading(true);
+    this.svar("tomt", rand(200, 400));
+    clearTimeout(this.ladeTimer);
+    this.ladeTimer = setTimeout(() => {
+      this.våpen?.ladOm();
+      this.lader = false;
+      this.tilstand = this.sikte ? "har_mål" : "klar";
+      this.påLading(false);
+      this.svar("klar", 0);
+    }, rand(...(AKTIVT.omlading_s ?? [8, 12])) * 1000);
+  }
+
   stoppIld() {
     this.avbrytVenting();
     for (const t of this.tidtakere) clearTimeout(t);
@@ -381,6 +412,8 @@ export function fraGrunnpunkt(gp, klokke, avstand) {
   const θ = (klokke % 12) * Math.PI / 6;
   return { x: gp.x + avstand * (Math.sin(θ) * rx + Math.cos(θ) * ux), z: gp.z + avstand * (Math.sin(θ) * rz + Math.cos(θ) * uz) };
 }
+
+const ILDKOMMANDOER = new Set(["målmelding", "korreksjon", "på", "sveip", "skyt", "gjenta", "neste_mål", "gp_mål"]);
 
 function klokkeTilRad(klokke) {
   let t = klokke % 12;

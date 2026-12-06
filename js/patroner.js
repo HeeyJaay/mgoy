@@ -1,4 +1,7 @@
-// 3D-geometri for patroner, tomhylser og lenker – laget fra virkelige mål, ikke fra modellfiler.
+// 3D-geometri for patroner, tomhylser, lenker og båndledd – laget fra virkelige mål, ikke fra modellfiler.
+// Lenker (M13/M27): to åpne ringer og en bøyle – løsner og kastes ut enkeltvis.
+// DM1-bånd (MG3): en stålbøyle på ca. 2,4 cm rundt hylsen med en glippe på den ene siden, og en
+// spiralfjær som binder leddene sammen – båndet går ut av våpenet i ett stykke.
 // Patroner og hylser er rotasjonssymmetriske og «dreies» fram fra et profil (avstand fra bunnen, radius).
 // Mål i millimeter (omtrentlige verdier fra åpne kilder), geometrien ut i meter.
 //
@@ -79,8 +82,18 @@ function ogive(k, steg = 7) {
   return pk;
 }
 
-/** Lag mesher for et kaliber: {patron, hylse, lenke} med typede arrays. */
-export function lagPatronmesher(kaliber = "7.62") {
+/** Roter en mesh 90° om y-aksen (z -> x) og flytt den: brukes for fjæra langs båndet. */
+function langsBåndet(m, dy, dz) {
+  const ut = { pos: [], nor: [], mat: m.mat, idx: m.idx };
+  for (let i = 0; i < m.pos.length; i += 3) {
+    ut.pos.push(m.pos[i + 2], m.pos[i + 1] + dy, -m.pos[i] + dz);
+    ut.nor.push(m.nor[i + 2], m.nor[i + 1], -m.nor[i]);
+  }
+  return ut;
+}
+
+/** Lag mesher for et kaliber og en båndtype: {patron, hylse, lenke, …} med typede arrays. */
+export function lagPatronmesher(kaliber = "7.62", båndtype = "m13", deling = 0.0127) {
   const K = KALIBRE[kaliber] ?? KALIBRE["7.62"];
   const ytre = K.hylse.map(([z, r]) => ({ z, r, mat: MESSING }));
   const kule = [{ z: K.kule.fra, r: K.kule.r, mat: KOBBER }, { z: K.kule.ogive, r: K.kule.r, mat: KOBBER }, ...ogive(K.kule).slice(1)];
@@ -94,7 +107,16 @@ export function lagPatronmesher(kaliber = "7.62") {
     drei([{ z: z0, r: L.r, mat: LENKE }, { z: z1, r: L.r, mat: LENKE }], { vinkelFra: -Math.PI / 2 + åpning / 2, vinkelTil: 1.5 * Math.PI - åpning / 2 }));
   const bøyle = drei([{ z: L.ringer[0][1], r: L.r + 0.3, mat: LENKE }, { z: L.ringer[1][0], r: L.r + 0.3, mat: LENKE }],
     { vinkelFra: Math.PI / 2 - 0.35, vinkelTil: Math.PI / 2 + 0.35 });
-  const lenke = slå(...ringer, bøyle);
+  let lenke = slå(...ringer, bøyle);
+  if (båndtype === "dm1") {
+    // DM1-ledd: bred bøyle med glippe nedover + spiralfjær langs båndet øverst
+    const r = L.r + 0.15, glippe = 1.1;
+    const bøyle1 = drei([{ z: 12, r, mat: LENKE }, { z: 36, r, mat: LENKE }], { vinkelFra: -Math.PI / 2 + glippe / 2, vinkelTil: 1.5 * Math.PI - glippe / 2 });
+    const kant = (z) => drei([{ z, r: r - 0.5, mat: LENKE }, { z, r, mat: LENKE }], { vinkelFra: -Math.PI / 2 + glippe / 2, vinkelTil: 1.5 * Math.PI - glippe / 2 });
+    const halv = deling * 1000 / 2 + 0.3;
+    const fjær = langsBåndet(drei([{ z: -halv, r: 1.3, mat: LENKE }, { z: halv, r: 1.3, mat: LENKE }]), (r + 1.0) / 1000, 24 / 1000);
+    lenke = slå(bøyle1, kant(12), kant(36), fjær);
+  }
   const typet = (m) => ({
     pos: new Float32Array(m.pos), nor: Int16Array.from(m.nor, (x) => Math.round(x * 32767)),
     mat: Uint8Array.from(m.mat), idx: Uint16Array.from(m.idx),
