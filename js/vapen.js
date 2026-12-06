@@ -3,6 +3,10 @@
 // All geometri er i meter (x høyre, y høyde over bakken, z framover) og projiseres
 // gjennom kalibreringens perspektivmodell, så pipe, kulebane og nedslag henger sammen.
 import { AKTIVT as V, simuler, posVed, løsElevasjon, gauss } from "./ballistikk.js";
+import { lagPatronmesher } from "./patroner.js";
+
+const patronmesher = new Map(); // kaliber -> mesher (lages én gang)
+const mesherFor = (k) => { if (!patronmesher.has(k)) patronmesher.set(k, lagPatronmesher(k)); return patronmesher.get(k); };
 
 // Nr. 2 ligger til venstre for skytteren: munningen er ~0,55 m til høyre for nr. 2s øyne og litt
 // under øyehøyde. Avstanden framover velges slik at munningen havner ved 72 % av bildebredden,
@@ -201,7 +205,8 @@ export class Vapen {
    * Patronbåndet: kommer inn i våpenet fra venstre (fra kassen, eller hengende ned mot bakken) og
    * rykker fram én patron per skudd. Hver tredje patron er sporlys (rød spiss), i takt med salven.
    */
-  tegnBånd(g, proj, pxm, m, nå) {
+  /** Båndets bane og patronene som ligger i det nå: {R, ved, L, F, runder:[{nr, q}]} (q i modellkoordinater). */
+  båndRunder(m, nå) {
     const R = this.ramme(m), mt = V.mating, pt = V.patron;
     const F = [mt.x, mt.y, mt.z];
     let C, E;
@@ -216,6 +221,19 @@ export class Vapen {
     // Hvor langt båndet er trukket inn (kontinuerlig): rykker fram på BÅND_RYKK_MS etter hvert skudd
     const fase = Math.min(1, Math.max(0, (nå - this.sisteAvfyring) / BÅND_RYKK_MS));
     const A = this.avfyrt - 1 + fase;
+    const runder = [];
+    for (let nr = Math.floor(A) + 1; ; nr++) {
+      const s = (nr - A) * pt.deling;
+      if (s > L) break;
+      runder.push({ nr, q: ved(s) });
+    }
+    return { R, ved, L, F, runder };
+  }
+
+  /** Båndet i 2D (når 3D-patroner ikke er tilgjengelig). */
+  tegnBånd(g, proj, pxm, m, nå) {
+    const pt = V.patron;
+    const { R, ved, L, F, runder } = this.båndRunder(m, nå);
     const P = (q) => proj(...R.punkt(q[0], q[1], q[2]));
     // Lenkene: mørk stripe langs båndet
     g.lineCap = "round";
@@ -228,13 +246,6 @@ export class Vapen {
       g.beginPath(); lenker.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y))); g.stroke();
     }
     // Patronene (lengst unna først)
-    const første = Math.floor(A) + 1;
-    const runder = [];
-    for (let nr = første; ; nr++) {
-      const s = (nr - A) * pt.deling;
-      if (s > L) break;
-      runder.push({ nr, q: ved(s) });
-    }
     runder.reverse();
     for (const { nr, q } of runder) {
       const bunn = [q[0], q[1], q[2] - pt.lengde * 0.55], hals = [q[0], q[1], bunn[2] + pt.hylse], spiss = [q[0], q[1], bunn[2] + pt.lengde];
@@ -254,6 +265,45 @@ export class Vapen {
         if (d) { g.strokeStyle = "#c8201a"; g.lineWidth = Math.max(1, w * 0.75); g.beginPath(); g.moveTo(d.x, d.y); g.lineTo(c.x, c.y); g.stroke(); }
       }
     }
+  }
+
+  /**
+   * Patroner, lenker og hylser som 3D-instanser (verdenskoordinater) for modell3d.js.
+   * Hver instans: akser A, B, C (C langs patronen fra bunnen) og bunnpunkt T, pluss sporlysflagg.
+   */
+  patronInstanser(m, nå) {
+    const pt = V.patron, mesh = mesherFor(pt.type);
+    const { R, runder } = this.båndRunder(m, nå);
+    const A = R.vektor(1, 0, 0), B = R.vektor(0, 1, 0), C = R.vektor(0, 0, 1);
+    const bånd = new Float32Array(runder.length * 13), lenker = new Float32Array(runder.length * 13);
+    runder.forEach(({ nr, q }, i) => {
+      const T = R.punkt(q[0], q[1], q[2] - pt.lengde * 0.55);
+      bånd.set([...A, ...B, ...C, ...T, nr % 3 === 0 ? 1 : 0], i * 13);
+      lenker.set([...A, ...B, ...C, ...T, 0], i * 13);
+    });
+    // Hylser og lenker som flyr eller ligger
+    const hylser = [], løse = [];
+    for (const h of this.hylser) {
+      if (!h.ligger && nå < h.t0) continue;
+      const τ = h.ligger ? 0 : (nå - h.t0) / 1000;
+      const c = h.ligger ? [...h.pos] : [h.pos[0] + h.vel[0] * τ, h.pos[1] + h.vel[1] * τ - 4.905 * τ * τ, h.pos[2] + h.vel[2] * τ];
+      const θ = h.vinkel + (h.ligger ? 0 : h.spinn * τ);
+      let d = h.ligger ? [Math.cos(θ), 0, Math.sin(θ)] : [Math.cos(θ), Math.sin(θ * 0.7) * 0.6, Math.sin(θ)];
+      const l = Math.hypot(...d); d = d.map((x) => x / l);
+      if (h.ligger) c[1] += h.lenke ? 0.004 : pt.diameter / 2; // ligger oppå bakken, ikke halvveis i den
+      let a = [d[2], 0, -d[0]]; // på tvers, vannrett
+      const la = Math.hypot(...a); a = la > 1e-6 ? a.map((x) => x / la) : [1, 0, 0];
+      const b = [d[1] * a[2] - d[2] * a[1], d[2] * a[0] - d[0] * a[2], d[0] * a[1] - d[1] * a[0]];
+      const halv = h.lenke ? 0.021 * pt.diameter / 0.012 : mesh.hylselengde / 2;
+      const T = [c[0] - d[0] * halv, c[1] - d[1] * halv, c[2] - d[2] * halv];
+      (h.lenke ? løse : hylser).push(...a, ...b, ...d, ...T, 0);
+    }
+    return [
+      { mesh: "patron", data: bånd, risting: true },
+      { mesh: "lenke", data: lenker, risting: true },
+      { mesh: "hylse", data: new Float32Array(hylser), risting: false },
+      { mesh: "lenke", data: new Float32Array(løse), risting: false },
+    ];
   }
 
   /** MG-pipa i høyre kant, munningsflamme og krutrøyk. */
@@ -300,14 +350,19 @@ export class Vapen {
       g.beginPath(); g.ellipse(q.x, q.y, r, r * 0.6, 0, 0, Math.PI * 2); g.fill();
     }
 
-    // Hylser ut til høyre ligger på våpenets bortside: tegnes før våpenet. Nedover: etter.
+    // 3D-patroner/hylser tegnes sammen med våpenet (felles dybde). Uten det: 2D – hylser ut til høyre
+    // ligger på våpenets bortside og tegnes før våpenet, nedover etter.
+    this.modell?.settPatronmesher(mesherFor(V.patron.type));
+    const i3d = !!this.modell?.kanTegnePatroner;
     const hylserFørst = V.utkast.retning === "høyre";
-    if (hylserFørst) tegnHylser(g, proj, pxm, this.hylser, nå);
+    if (!i3d && hylserFørst) tegnHylser(g, proj, pxm, this.hylser, nå);
     if (this.modell) {
       // Ekte 3D-modell (assets/modeller) – samme perspektiv, samme rekyl
-      this.modell.tegn(v, m, this.visRetning, { x: jx, y: jy });
-      this.tegnBånd(g, proj, pxm, m, nå);
-      if (!hylserFørst) tegnHylser(g, proj, pxm, this.hylser, nå);
+      this.modell.tegn(v, m, this.visRetning, { x: jx, y: jy }, i3d ? this.patronInstanser(m, nå) : []);
+      if (!i3d) {
+        this.tegnBånd(g, proj, pxm, m, nå);
+        if (!hylserFørst) tegnHylser(g, proj, pxm, this.hylser, nå);
+      }
     } else {
       // Tobeinsstøtte (bipod) under jakkas fremre del
       g.lineCap = "round";

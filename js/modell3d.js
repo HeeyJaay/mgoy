@@ -2,13 +2,22 @@
 // Projeksjonen er den samme hullkameramodellen som resten av simulatoren bruker (terreng.js: punkt()),
 // så modellen ligger nøyaktig der kulebanen starter.
 //
+// I samme tegneomgang (felles dybdebuffer) tegnes patronbåndet, hylser og lenker som instanser av
+// små mesher fra patroner.js – så en hylse bak mekanismen skjules av den, og båndet ligger foran.
+//
 // Modellfila lages med tools/obj-til-modell.mjs: meter, origo i munningen, x høyre, y opp, z langs løpet.
+// Materialer: 0 stål, 1 plast, 2 messing, 3 kobber, 4 spiss (rød ved sporlys), 5 lenke.
 
 // (Shaderkoden må være ren ASCII – GLSL tåler ikke æøå, heller ikke i kommentarer.)
 const VS = `
 attribute vec3 aPos;
 attribute vec3 aNor;
 attribute float aMat;
+attribute vec3 iA;
+attribute vec3 iB;
+attribute vec3 iC;
+attribute vec3 iT;
+attribute float iFlagg;
 uniform mat3 uRot;
 uniform vec3 uMunning;
 uniform vec4 uProj;
@@ -18,7 +27,8 @@ varying vec3 vNor;
 varying vec3 vVerden;
 varying float vMat;
 void main() {
-  vec3 w = uMunning + uRot * aPos;
+  vec3 lok = iA * aPos.x + iB * aPos.y + iC * aPos.z + iT;
+  vec3 w = uMunning + uRot * lok;
   float z = w.z;
   float B = uProj.z;
   gl_Position = vec4(
@@ -26,9 +36,11 @@ void main() {
     (1.0 - 2.0 * uProj.y / uStr.y) * z - 2.0 * B * (uProj.w - w.y) / uStr.y,
     uDybde.x * z - uDybde.y,
     z);
-  vNor = uRot * aNor;
+  vNor = uRot * (iA * aNor.x + iB * aNor.y + iC * aNor.z);
   vVerden = w;
-  vMat = aMat;
+  float m = aMat;
+  if (m > 3.5 && m < 4.5 && iFlagg < 0.5) m = 3.0;
+  vMat = m;
 }`;
 
 const FS = `
@@ -42,16 +54,25 @@ void main() {
   vec3 n = normalize(vNor);
   vec3 tilOye = normalize(uKamera - vVerden);
   if (dot(n, tilOye) < 0.0) n = -n;
-  bool plast = vMat > 0.5;
-  vec3 farge = plast ? vec3(0.055, 0.055, 0.05) : vec3(0.13, 0.135, 0.125);
+  vec3 farge; float styrke; float eksp; vec3 glansFarge = vec3(1.0); float metall = 0.0;
+  if (vMat < 0.5) { farge = vec3(0.13, 0.135, 0.125); styrke = 0.35; eksp = 45.0; }
+  else if (vMat < 1.5) { farge = vec3(0.055, 0.055, 0.05); styrke = 0.12; eksp = 20.0; }
+  else if (vMat < 2.5) { farge = vec3(0.50, 0.36, 0.13); styrke = 1.1; eksp = 26.0; glansFarge = vec3(1.0, 0.86, 0.55); metall = 0.45; }
+  else if (vMat < 3.5) { farge = vec3(0.40, 0.19, 0.10); styrke = 0.7; eksp = 30.0; glansFarge = vec3(1.0, 0.72, 0.52); metall = 0.3; }
+  else if (vMat < 4.5) { farge = vec3(0.55, 0.06, 0.04); styrke = 0.3; eksp = 20.0; }
+  else { farge = vec3(0.10, 0.10, 0.095); styrke = 0.35; eksp = 30.0; }
   float diff = max(dot(n, uSol), 0.0);
   float himmel = 0.5 + 0.5 * n.y;
   vec3 h = normalize(uSol + tilOye);
-  float glans = plast ? 0.12 * pow(max(dot(n, h), 0.0), 20.0) : 0.35 * pow(max(dot(n, h), 0.0), 45.0);
+  float glans = styrke * pow(max(dot(n, h), 0.0), eksp);
+  vec3 r = reflect(-tilOye, n);
+  float speil = metall * (0.25 + 0.75 * clamp(r.y * 0.5 + 0.5, 0.0, 1.0));
   float kant = pow(1.0 - max(dot(n, tilOye), 0.0), 3.0) * 0.08;
-  vec3 c = farge * (0.35 + 0.75 * himmel) + farge * 1.6 * diff + vec3(glans + kant);
+  vec3 c = farge * (0.35 + 0.75 * himmel) + farge * 1.6 * diff + glansFarge * (glans + speil * 0.35) + vec3(kant);
   gl_FragColor = vec4(pow(c, vec3(1.0 / 1.1)), 1.0);
 }`;
+
+const INSTANS_FLYT = 13; // A(3) B(3) C(3) T(3) flagg(1)
 
 /** Last modellen. Returnerer en VåpenModell, eller null hvis WebGL eller fila mangler. */
 export async function lastVåpenmodell(prefiks) {
@@ -74,6 +95,7 @@ class VåpenModell {
     if (!gl) throw new Error("WebGL mangler");
     this.lerret = lerret;
     this.gl = gl;
+    this.inst = gl.getExtension("ANGLE_instanced_arrays"); // null -> patroner/hylser tegnes i 2D som før
     const typer = { Float32Array, Int16Array, Uint8Array, Uint16Array, Uint32Array };
     const buf = (navn) => { const b = meta.buffere[navn]; return new typer[b.type](bin, b.offset, b.lengde); };
 
@@ -89,38 +111,79 @@ class VåpenModell {
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
     gl.useProgram(prog);
     this.prog = prog;
-
-    const attributt = (navn, data, størrelse, type, normalisert) => {
-      const b = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, b);
-      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-      const loc = gl.getAttribLocation(prog, navn);
-      gl.enableVertexAttribArray(loc);
-      gl.vertexAttribPointer(loc, størrelse, type, normalisert, 0, 0);
-    };
-    attributt("aPos", buf("posisjon"), 3, gl.FLOAT, false);
-    attributt("aNor", buf("normal"), 3, gl.SHORT, true);
-    attributt("aMat", buf("materiale"), 1, gl.UNSIGNED_BYTE, false);
-
-    const indeks = buf("indeks");
-    this.indeksType = indeks instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
-    if (this.indeksType === gl.UNSIGNED_INT && !gl.getExtension("OES_element_index_uint")) throw new Error("32-bits indekser støttes ikke");
-    this.antall = indeks.length;
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indeks, gl.STATIC_DRAW);
-
+    this.loc = {};
+    for (const a of ["aPos", "aNor", "aMat", "iA", "iB", "iC", "iT", "iFlagg"]) this.loc[a] = gl.getAttribLocation(prog, a);
     this.u = {};
     for (const navn of ["uRot", "uMunning", "uProj", "uStr", "uDybde", "uKamera", "uSol"]) this.u[navn] = gl.getUniformLocation(prog, navn);
+
+    const indeks = buf("indeks");
+    if (indeks instanceof Uint32Array && !gl.getExtension("OES_element_index_uint")) throw new Error("32-bits indekser støttes ikke");
+    this.våpenmesh = this.lastOpp({ pos: buf("posisjon"), nor: buf("normal"), mat: buf("materiale"), idx: indeks });
+    this.instansBuffer = gl.createBuffer();
+    this.patronmesher = null;
     gl.enable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
   }
 
+  /** Last en mesh {pos, nor, mat, idx} opp til grafikkortet. */
+  lastOpp(m) {
+    const gl = this.gl;
+    const b = (mål, data) => { const x = gl.createBuffer(); gl.bindBuffer(mål, x); gl.bufferData(mål, data, gl.STATIC_DRAW); return x; };
+    return {
+      pos: b(gl.ARRAY_BUFFER, m.pos), nor: b(gl.ARRAY_BUFFER, m.nor), mat: b(gl.ARRAY_BUFFER, m.mat),
+      idx: b(gl.ELEMENT_ARRAY_BUFFER, m.idx), antall: m.idx.length,
+      idxType: m.idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT,
+    };
+  }
+
+  /** Patron-, hylse- og lenkemesher (fra patroner.js) for våpenets kaliber. */
+  settPatronmesher(mesher) {
+    if (!this.inst || this.patronmesher?.kilde === mesher) return;
+    this.patronmesher = { kilde: mesher, patron: this.lastOpp(mesher.patron), hylse: this.lastOpp(mesher.hylse), lenke: this.lastOpp(mesher.lenke) };
+  }
+  get kanTegnePatroner() { return !!(this.inst && this.patronmesher); }
+
+  bindMesh(m) {
+    const gl = this.gl, L = this.loc;
+    gl.bindBuffer(gl.ARRAY_BUFFER, m.pos); gl.enableVertexAttribArray(L.aPos); gl.vertexAttribPointer(L.aPos, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, m.nor); gl.enableVertexAttribArray(L.aNor); gl.vertexAttribPointer(L.aNor, 3, gl.SHORT, true, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, m.mat); gl.enableVertexAttribArray(L.aMat); gl.vertexAttribPointer(L.aMat, 1, gl.UNSIGNED_BYTE, false, 0, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.idx);
+  }
+
+  /** Instansattributtene: konstante (identitet) for våpenet, fra buffer for patroner/hylser. */
+  settInstanser(data) {
+    const gl = this.gl, L = this.loc, I = this.inst;
+    const navn = ["iA", "iB", "iC", "iT", "iFlagg"], str = [3, 3, 3, 3, 1];
+    if (!data) {
+      for (const n of navn) { if (L[n] < 0) continue; gl.disableVertexAttribArray(L[n]); I?.vertexAttribDivisorANGLE(L[n], 0); }
+      if (L.iA >= 0) gl.vertexAttrib3f(L.iA, 1, 0, 0);
+      if (L.iB >= 0) gl.vertexAttrib3f(L.iB, 0, 1, 0);
+      if (L.iC >= 0) gl.vertexAttrib3f(L.iC, 0, 0, 1);
+      if (L.iT >= 0) gl.vertexAttrib3f(L.iT, 0, 0, 0);
+      if (L.iFlagg >= 0) gl.vertexAttrib1f(L.iFlagg, 0);
+      return;
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.instansBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    let o = 0;
+    navn.forEach((n, i) => {
+      if (L[n] >= 0) {
+        gl.enableVertexAttribArray(L[n]);
+        gl.vertexAttribPointer(L[n], str[i], gl.FLOAT, false, INSTANS_FLYT * 4, o * 4);
+        I.vertexAttribDivisorANGLE(L[n], 1);
+      }
+      o += str[i];
+    });
+  }
+
   /**
-   * Tegn våpenet inn i 2D-scenen.
+   * Tegn våpenet (og eventuelt patroner, hylser og lenker) inn i 2D-scenen.
    * v = scenevisningen ({g, p, tilSkjerm, s}), m = munningen {x,y,z}, retning {az, el},
    * risting = skjermforskyvning {x, y} i CSS-piksler (rekyl).
+   * instanser = [{mesh: "patron"|"hylse"|"lenke", data: Float32Array (13 tall per instans, verdenskoordinater), risting: bool}]
    */
-  tegn(v, m, { az, el }, risting = { x: 0, y: 0 }) {
+  tegn(v, m, { az, el }, risting = { x: 0, y: 0 }, instanser = []) {
     const { g, p, s } = v;
     const gl = this.gl;
     const dpr = window.devicePixelRatio || 1;
@@ -132,21 +195,40 @@ class VåpenModell {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
     // Bildets origo og skala i CSS-piksler (samme som tilSkjerm i ui.js)
-    const o = v.tilSkjerm(0, 0);
-    const A = o.x + s * p.xC + risting.x, C = o.y + s * p.horisontY + risting.y, B = s * p.f;
+    const o = v.tilSkjerm(0, 0), B = s * p.f;
+    const proj = (r) => gl.uniform4f(this.u.uProj, o.x + s * p.xC + r.x, o.y + s * p.horisontY + r.y, B, p.kamerahøyde);
     const ce = Math.cos(el), se = Math.sin(el), ca = Math.cos(az), sa = Math.sin(az);
-    // Kolonner: side (x), opp (y), framover (z)
-    const rot = [ca, 0, -sa, -se * sa, ce, -se * ca, ce * sa, se, ce * ca];
+    const rot = [ca, 0, -sa, -se * sa, ce, -se * ca, ce * sa, se, ce * ca]; // kolonner: side, opp, framover
     const nær = 0.12, fjern = 20;
-    gl.uniformMatrix3fv(this.u.uRot, false, rot);
-    gl.uniform3f(this.u.uMunning, m.x, m.y, m.z);
-    gl.uniform4f(this.u.uProj, A, C, B, p.kamerahøyde);
     gl.uniform2f(this.u.uStr, W, H);
     gl.uniform2f(this.u.uDybde, (fjern + nær) / (fjern - nær), 2 * fjern * nær / (fjern - nær));
     gl.uniform3f(this.u.uKamera, 0, p.kamerahøyde, 0);
     const sol = [-0.35, 0.85, 0.4], l = Math.hypot(...sol);
     gl.uniform3f(this.u.uSol, sol[0] / l, sol[1] / l, sol[2] / l);
-    gl.drawElements(gl.TRIANGLES, this.antall, this.indeksType, 0);
+
+    // Våpenet
+    proj(risting);
+    gl.uniformMatrix3fv(this.u.uRot, false, rot);
+    gl.uniform3f(this.u.uMunning, m.x, m.y, m.z);
+    this.settInstanser(null);
+    this.bindMesh(this.våpenmesh);
+    gl.drawElements(gl.TRIANGLES, this.våpenmesh.antall, this.våpenmesh.idxType, 0);
+
+    // Patroner, hylser og lenker (verdenskoordinater)
+    if (this.kanTegnePatroner) {
+      gl.uniformMatrix3fv(this.u.uRot, false, [1, 0, 0, 0, 1, 0, 0, 0, 1]);
+      gl.uniform3f(this.u.uMunning, 0, 0, 0);
+      for (const ins of instanser) {
+        const n = ins.data.length / INSTANS_FLYT;
+        if (!n) continue;
+        const mesh = this.patronmesher[ins.mesh];
+        proj(ins.risting ? risting : { x: 0, y: 0 });
+        this.bindMesh(mesh);
+        this.settInstanser(ins.data);
+        this.inst.drawElementsInstancedANGLE(gl.TRIANGLES, mesh.antall, mesh.idxType, 0, n);
+      }
+      this.settInstanser(null);
+    }
 
     g.drawImage(this.lerret, 0, 0, W, H);
   }

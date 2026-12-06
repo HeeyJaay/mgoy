@@ -22,7 +22,7 @@ export const VÅPEN = {
     lyd: 1,                // avspillingshastighet for skuddlyden
     // Mating og utkast, i modellens koordinater (m, origo i munningen, x høyre, y opp, z framover).
     // Båndet kommer inn fra venstre; uten kasse henger det ned mot bakken.
-    patron: { lengde: 0.071, diameter: 0.012, hylse: 0.051, deling: 0.0127 },
+    patron: { type: "7.62", lengde: 0.071, diameter: 0.012, hylse: 0.051, deling: 0.0127 },
     mating: { x: -0.045, y: 0.02, z: -0.70, kasse: null },
     utkast: { x: 0, y: -0.05, z: -0.72, retning: "ned" }, lenker: "høyre",
   },
@@ -35,7 +35,7 @@ export const VÅPEN = {
     klatring: 0.2e-3,
     flamme: { lengde: 0.6, tunger: [0, 0] }, // konisk flammedemper: kort, samlet flamme
     lyd: 1.03,
-    patron: { lengde: 0.071, diameter: 0.012, hylse: 0.051, deling: 0.0127 },
+    patron: { type: "7.62", lengde: 0.071, diameter: 0.012, hylse: 0.051, deling: 0.0127 },
     mating: { x: -0.035, y: 0.03, z: -0.66, kasse: { x: -0.11, y: 0.035 } },
     utkast: { x: 0, y: -0.06, z: -0.64, retning: "ned" }, lenker: "høyre",
   },
@@ -48,7 +48,7 @@ export const VÅPEN = {
     klatring: 0.3e-3,
     flamme: { lengde: 0.7, tunger: [4, 5] }, // slisset flammedemper: smale tunger
     lyd: 1.22,
-    patron: { lengde: 0.057, diameter: 0.0096, hylse: 0.045, deling: 0.0115 },
+    patron: { type: "5.56", lengde: 0.057, diameter: 0.0096, hylse: 0.045, deling: 0.0115 },
     mating: { x: -0.04, y: 0.03, z: -0.63, kasse: { x: -0.08, y: 0.01 } },
     utkast: { x: 0.04, y: 0, z: -0.60, retning: "høyre" }, lenker: "høyre",
   },
