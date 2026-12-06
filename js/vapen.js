@@ -25,6 +25,22 @@ const JAKKE_R = 0.026, MUNNINGSBREMS_R = 0.019;
 const STØV_MS = 2400, RØYK_MS = 1400, FLAMME_MS = 35, SPORLYS_HALE = 0.04;
 const BÅND_RYKK_MS = 28;      // båndet rykker én patron fram på så lang tid etter hvert skudd
 const BAKKE_UNDER_LØP = 0.33; // bakken der våpenet ligger, under løpets akse (m)
+
+// Høydekart for båndhaugen: celler på 1 cm × 1 cm (x, z) med høyden på toppen av patronene der
+const HAUG_CELLE = 0.01;
+const haugNøkkel = (x, z) => (Math.floor(x / HAUG_CELLE) + 50000) * 100000 + Math.floor(z / HAUG_CELLE) + 50000;
+/** Cellene en patron i båndet dekker: langs aksen (c) fra bunnen til spissen, og litt til hver side (t). */
+function haugFotavtrykk(p, t, c, pt) {
+  const ut = new Set(), L = pt.lengde;
+  for (let s = 0; s <= L; s += 0.008) {
+    const a = s - L * 0.55;
+    for (const v of [-0.4, 0, 0.4]) {
+      const x = p[0] + c[0] * a + t[0] * v * pt.deling, z = p[2] + c[2] * a + t[2] * v * pt.deling;
+      ut.add(haugNøkkel(x, z));
+    }
+  }
+  return [...ut];
+}
 const MAKS_HYLSER = 300;      // hylser og lenker som blir liggende (de eldste forsvinner)
 const HAUG_R = 0.035;         // radius (m) som en liggende hylse løfter haugen innenfor
 
@@ -299,55 +315,107 @@ export class Vapen {
   }
 
   /**
-   * MG3: båndet (resten av de 200) ligger i en kveil på bakken til venstre for våpenet, lagt fram og
-   * tilbake over seg selv. Kveilen er et lager som ligger i ro; bare delen som henger fra toppen av
-   * kveilen opp til matingen simuleres. For hvert skudd løftes én patron av kveilen og blir en del av
-   * det hengende båndet – slik båndet tas fra haugen.
+   * MG3: båndet (resten av de 200) ligger i en haug på bakken til venstre for våpenet, lagt fram og
+   * tilbake over seg selv – men ikke perfekt: hver fold har sin lengde, ligger litt forskjøvet og skrått,
+   * og legger seg oppå det som ligger under. Haugen er et lager som ligger i ro; bare delen som henger
+   * fra toppen av haugen opp til matingen simuleres. For hvert skudd løftes én patron av haugen og blir
+   * en del av det hengende båndet. Det hengende båndet ligger oppå haugen (høydekart), ikke gjennom den.
    */
   leggKveil(R, F, bakke) {
-    const mt = V.mating, pt = V.patron;
-    // Lagene ligger oppå hverandre med litt klaring, så patronene ikke går gjennom hverandre
-    const bunn = (x, z, lag) => { const p = R.punkt(x, 0, z); p[1] = bakke + pt.diameter / 2 + lag * pt.diameter * 1.08; return p; };
-    const foldLengde = 0.26, perFold = Math.floor(foldLengde / pt.deling);
-    const folder = Math.max(1, Math.ceil(this.igjen / perFold) + 1);
-    // Kveilen ligger rett til venstre for matingen; foldene går på tvers (langs x), så patronene peker
-    // framover. Øverste fold ender ved x0 (nærmest våpenet), der båndet går av stabelen og opp i matingen
-    // – så det ikke går langs bakken under eller gjennom stabelen.
-    const x0 = mt.x - 0.09, x1 = x0 - foldLengde, kz = mt.z + 0.02;
-    const bane = [];
+    const mt = V.mating, pt = V.patron, d = pt.diameter, N = this.igjen;
+    // Foldene (i våpenets ramme, x på tvers, z framover), fra bunnen og opp. Øverste fold ender nærmest
+    // våpenet, der båndet går av haugen og opp i matingen.
+    const snitt = 0.3, folder = Math.max(1, Math.ceil(N * pt.deling / (snitt - 0.02)) + 1);
+    const hjørner = [];
+    let z = mt.z + 0.02;
     for (let f = 0; f < folder; f++) {
-      const motVåpenet = (folder - 1 - f) % 2 === 0; // øverste fold går mot våpenet
-      bane.push(bunn(motVåpenet ? x1 : x0, kz, f), bunn(motVåpenet ? x0 : x1, kz, f));
+      const motVåpenet = (folder - 1 - f) % 2 === 0;
+      const lengde = snitt + (Math.random() - 0.5) * 0.14;
+      const nær = mt.x - 0.06 - Math.random() * 0.035, fjern = nær - lengde;
+      const z0 = z + (Math.random() - 0.5) * 0.07, z1 = z0 + (Math.random() - 0.5) * 0.06;
+      z = (z0 + z1) / 2 * 0.6 + (mt.z + 0.02) * 0.4; // driver litt, men holder seg samlet
+      hjørner.push(motVåpenet ? [fjern, z0] : [nær, z0], motVåpenet ? [nær, z1] : [fjern, z1]);
     }
-    bane.reverse(); // båndet tas fra toppen
-    // Det hengende stykket: fra matingen ned til der båndet går av kveilen
-    const topp = bane[0];
-    const ned = R.punkt(mt.x - 0.06, 0, mt.z + 0.02); ned[1] = topp[1] + 0.06;
-    const heng = Math.hypot(ned[0] - F[0], ned[1] - F[1], ned[2] - F[2]) + Math.hypot(topp[0] - ned[0], topp[1] - ned[1], topp[2] - ned[2]);
-    // Uten slakk: tyngden drar båndet ned, og da løftes flere patroner av kveilen til det henger fritt
-    const henger = Math.min(this.igjen, Math.max(4, Math.floor(heng / pt.deling) + 1));
-    this.båndInn.leggUt([F, ned, topp], henger, this.avfyrt + 1);
-    // Resten ligger i kveilen (første punkt er der det hengende stykket slutter, så det hoppes over)
-    const iKveil = this.igjen - henger;
-    const lager = new Kjede(pt.deling);
-    lager.leggUt(bane, iKveil + 1, 0);
-    const punkter = lager.p.slice(1, iKveil + 1);
-    // Ferdige 3D-instanser for patronene og leddene i kveilen (de ligger i ro)
-    const fram = R.vektor(0, 0, 1), data = new Float32Array(punkter.length * 13), nr = [];
-    punkter.forEach((p, i) => {
-      const a = punkter[Math.max(0, i - 1)], b = punkter[Math.min(punkter.length - 1, i + 1)];
+    hjørner.reverse(); // båndet tas fra toppen
+    const flat = new Kjede(pt.deling);
+    flat.leggUt(hjørner.map(([x, zz]) => { const p = R.punkt(x, 0, zz); p[1] = bakke; return p; }), N + 1, 0);
+    const xz = flat.p; // øverst først, y fylles inn under
+    const fram = R.vektor(0, 0, 1);
+    // Retning langs båndet (t) og patronens akse (c, framover) for ledd i
+    const akser = (pk, i) => {
+      const a = pk[Math.max(0, i - 1)], b = pk[Math.min(pk.length - 1, i + 1)];
       let t = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
       const lt = Math.hypot(...t) || 1; t = t.map((x) => x / lt);
-      const d = fram[0] * t[0] + fram[1] * t[1] + fram[2] * t[2];
-      let c = [fram[0] - d * t[0], fram[1] - d * t[1], fram[2] - d * t[2]];
+      const dd = fram[0] * t[0] + fram[1] * t[1] + fram[2] * t[2];
+      let c = [fram[0] - dd * t[0], fram[1] - dd * t[1], fram[2] - dd * t[2]];
       const lc = Math.hypot(...c) || 1; c = c.map((x) => x / lc);
+      return { t, c };
+    };
+    // Legg de M øverste punktene oppå hverandre fra bunnen og opp; returnerer [punkter, høydekart]
+    const stable = (M) => {
+      const pk = xz.slice(0, M).map((p) => [...p]), kart = new Map(), støtte = [];
+      for (let i = M - 1; i >= 0; i--) {
+        const { t, c } = akser(pk, i);
+        const under = haugFotavtrykk(pk[i], t, c, pt).reduce((m, k) => Math.max(m, kart.get(k) ?? bakke), bakke);
+        // Henger ikke i lufta: et ledd ved siden av et høyere ledd synker høyst litt (båndet er stivt)
+        let y = under + d / 2 + 0.0004;
+        if (i < M - 1) y = Math.max(y, pk[i + 1][1] - pt.deling * 0.6);
+        pk[i][1] = y; støtte[i] = y;
+        for (const k of haugFotavtrykk(pk[i], t, c, pt)) kart.set(k, Math.max(kart.get(k) ?? bakke, y + d / 2));
+      }
+      // Glatt ut brå stigninger (båndet bøyer seg over kanten i stedet for å hoppe opp et lag)
+      for (let i = 1; i < M; i++) pk[i][1] = Math.max(pk[i][1], pk[i - 1][1] - pt.deling * 0.6);
+      return pk;
+    };
+    // Det hengende stykket: fra matingen ned til der båndet går av haugen
+    const topp = stable(N + 1)[0];
+    const ned = R.punkt(mt.x - 0.05, 0, mt.z + 0.02); ned[1] = topp[1] + 0.05;
+    const heng = Math.hypot(ned[0] - F[0], ned[1] - F[1], ned[2] - F[2]) + Math.hypot(topp[0] - ned[0], topp[1] - ned[1], topp[2] - ned[2]);
+    // Uten slakk: tyngden drar båndet ned, og da løftes flere patroner av haugen til det henger fritt
+    const henger = Math.min(N, Math.max(4, Math.floor(heng / pt.deling) + 1));
+    const iKveil = N - henger;
+    const alle = stable(iKveil + 1), start = alle[0];
+    this.båndInn.leggUt([F, ned, start], henger, this.avfyrt + 1);
+    // Resten ligger i haugen (første punkt er der det hengende stykket slutter, så det hoppes over)
+    const punkter = alle.slice(1);
+    const data = new Float32Array(punkter.length * 13), nr = [];
+    punkter.forEach((p, i) => {
+      const { t, c } = akser(punkter, i);
       const bb = [c[1] * t[2] - c[2] * t[1], c[2] * t[0] - c[0] * t[2], c[0] * t[1] - c[1] * t[0]];
       const T = [p[0] - c[0] * pt.lengde * 0.55, p[1] - c[1] * pt.lengde * 0.55, p[2] - c[2] * pt.lengde * 0.55];
       const n = this.avfyrt + henger + 1 + i;
       nr.push(n);
       data.set([...t, ...bb, ...c, ...T, n % 3 === 0 ? 1 : 0], i * 13);
     });
-    this.kveil = { punkter, nr, data, brukt: 0, feste: topp };
+    const akseListe = punkter.map((_, i) => akser(punkter, i));
+    // Avstanden fra hvert punkt i haugen til det over (der båndet bøyer seg over en kant, er den litt
+    // lengre enn delingen) – så et ledd ikke regnes som strukket bare fordi haugen er ujevn
+    const avst = punkter.map((p, i) => { const a = i ? punkter[i - 1] : start; return Math.hypot(p[0] - a[0], p[1] - a[1], p[2] - a[2]); });
+    this.kveil = { punkter, akser: akseListe, avst, nr, data, brukt: 0, feste: start, kart: null, kartFor: -1 };
+  }
+
+  /** Høyden på båndhaugen (toppen av patronene som ligger igjen) – bakken der det hengende båndet ligger. */
+  kveilBakke(bakke) {
+    const kv = this.kveil;
+    if (!kv || kv.brukt >= kv.punkter.length) return bakke;
+    if (kv.kartFor !== kv.brukt) {
+      const kart = new Map(), d = V.patron.diameter;
+      // De neste patronene som skal løftes, ligger der båndet går av haugen – de holder ikke båndet oppe
+      // (ellers blir enden som er festet i haugen, liggende lavere enn båndet rett ved siden av)
+      for (let i = kv.brukt + 6; i < kv.punkter.length; i++) {
+        const p = kv.punkter[i], { t, c } = kv.akser[i];
+        for (const k of haugFotavtrykk(p, t, c, V.patron)) kart.set(k, Math.max(kart.get(k) ?? -Infinity, p[1] + d / 2));
+      }
+      kv.kart = kart; kv.kartFor = kv.brukt;
+    }
+    const kart = kv.kart;
+    // Et ledd som ligger like høyt som patronene ved siden av (samme lag), skal ikke løftes opp på dem –
+    // bare ledd som ligger oppå eller har sunket litt ned i haugen, holdes oppe av den
+    const d = V.patron.diameter;
+    return (x, z, y) => {
+      const h = kart.get(haugNøkkel(x, z));
+      return h == null || y < h - d * 0.1 ? bakke : Math.max(bakke, h);
+    };
   }
 
   /** Simuler båndene: festet i matingen (og kassen), det tomme båndet i utgangen, og løse seksjoner. */
@@ -376,10 +444,11 @@ export class Vapen {
       const r = rist();
       // Avstandskontrollen (følg lederen) trengs bare når matingen drar: under skyting og like etter
       const dra = nå === null || nå - this.sisteAvfyring < 400;
-      beveger = inn.oppdater(dt, { anker: () => [F[0] + r[0], F[1] + r[1], F[2] + r[2]], hale, bakke, dra }) || beveger;
+      beveger = inn.oppdater(dt, { anker: () => [F[0] + r[0], F[1] + r[1], F[2] + r[2]], hale, bakke: this.kveilBakke(bakke), dra }) || beveger;
       // Strammes båndet mot kveilen/kassen mens matingen drar, løftes neste patron av kveilen eller dras
       // ut av kassen (i hvile vikles ikke kveilen av av seg selv)
-      for (let ekstra = 0; ekstra < 12 && (dra || dtFast) && inn.haleStrekk > 1.04; ekstra++) {
+      const haleGrense = () => { const kv = this.kveil; return 1.04 * Math.max(1, (kv?.avst?.[kv.brukt - 1] ?? 0) / inn.deling); };
+      for (let ekstra = 0; ekstra < 12 && (dra || dtFast) && inn.haleStrekk > haleGrense(); ekstra++) {
         const kv = this.kveil;
         if (kv && kv.brukt < kv.punkter.length) {
           const pos = kv.punkter[kv.brukt];

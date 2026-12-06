@@ -82,6 +82,8 @@ export class Kjede {
    * (festet i kassen), bakke = høyden på bakken (m).
    */
   oppdater(dt, { anker = null, hale = null, bakke, dra = true }) {
+    // bakke: høyde (tall) eller funksjon (x, z) -> høyde – f.eks. toppen av en båndhaug der leddet ligger
+    const gulvVed = typeof bakke === "function" ? (p) => bakke(p[0], p[2], p[1]) + this.radius : (() => { const g = bakke + this.radius; return () => g; })();
     this.rest = Math.min(this.rest + dt, 0.1);
     let uro = 0;
     // Fri ende (ikke festet i kasse/kveil): et bånd med 15–20+ patroner er tungt og henger roligere;
@@ -126,10 +128,9 @@ export class Kjede {
           b[0] -= dx * k * wb / sum; b[1] -= dy * k * wb / sum; b[2] -= dz * k * wb / sum;
         }
         // Bakken
-        const gulv = bakke + this.radius;
         for (let i = A ? 1 : 0; i < n; i++) {
           if (this.sover[i]) continue;
-          const p = this.p[i];
+          const p = this.p[i], gulv = gulvVed(p);
           if (p[1] < gulv) {
             p[1] = gulv;
             const q = this.q[i];
@@ -160,10 +161,11 @@ export class Kjede {
               this.sover[i] = false;
             }
             let mx, my, mz;
-            const gulvB = bakke + this.radius, høyde = a[1] - gulvB;
-            if (b[1] <= gulvB + 0.001 && høyde < this.deling * 0.98) {
+            const gulvB = gulvVed(b), høyde = a[1] - gulvB;
+            if (b[1] <= gulvB + 0.001 && høyde > -0.001 && høyde < this.deling * 0.98) {
               // Ledd som ligger på bakken, glir bortover langs bakken (tyngden holder det nede) –
-              // det løftes først når leddet foran drar det opp
+              // det løftes først når leddet foran drar det opp. (Ligger leddet foran lavere – nedenfor
+              // kanten av en båndhaug – dras det rett mot det i stedet.)
               const h = Math.sqrt(this.deling * this.deling - Math.max(0, høyde) * Math.max(0, høyde));
               const lh = Math.hypot(dx, dz) || 1e-9;
               mx = b[0] - (a[0] + dx / lh * h); my = b[1] - gulvB; mz = b[2] - (a[2] + dz / lh * h);
@@ -187,11 +189,11 @@ export class Kjede {
       // kveilen) til båndet faktisk drar i dem. Ellers flytter avstandskontrollen dem litt fram og tilbake
       // hvert steg – særlig når båndet er festet i begge ender – og båndet slutter aldri å svinge.
       if (this.dras && A && Kjede.friksjon) {
-        const gulv = bakke + this.radius + 0.0008, siste = H ? n - 2 : n - 1;
+        const siste = H ? n - 2 : n - 1;
         for (let i = 4; i <= siste; i++) {
           if (this.sover[i]) continue;
           const p = this.p[i], q = this.q[i];
-          if (p[1] > gulv) continue;
+          if (p[1] > gulvVed(p) + 0.0008) continue;
           if (Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) + Math.abs(p[2] - q[2]) > HVILEFART * STEG) continue;
           this.sover[i] = true; q[0] = p[0]; q[1] = p[1]; q[2] = p[2];
         }
