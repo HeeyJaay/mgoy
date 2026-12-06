@@ -16,15 +16,19 @@ const STEG = 1 / 240;          // s per fysikksteg
 const DEMPING = 0.985;         // luftmotstand per steg
 const RUNDER = 12;             // avstandsrunder per steg (stivhet)
 const FRIKSJON = 0.55;         // andel av sidefarten som tapes ved bakkekontakt per steg
+const MAKS_RYKKFART = 0.4;    // m/s – mest fart et ledd kan få av at båndet dras
 
 export class Kjede {
+  static følgLederen = true; // (kan slås av for feilsøking)
+  static maks = 1.005;       // lengre enn dette: dras inn til delingen
   /**
    * @param {number} deling  avstand mellom leddene (m)
-   * @param {object} o  { radius: høyde over bakken for et ledd som ligger (m) }
+   * @param {object} o  { radius: høyde over bakken for et ledd som ligger (m), dras: båndet inn i våpenet }
    */
-  constructor(deling, { radius = 0.006 } = {}) {
+  constructor(deling, { radius = 0.006, dras = false } = {}) {
     this.deling = deling;
     this.radius = radius;
+    this.dras = dras; // båndet dras av våpenet: kan ikke strekkes (følg lederen fra matingen)
     this.p = [];   // [x,y,z] nå
     this.q = [];   // [x,y,z] forrige steg (Verlet)
     this.nr = [];  // patronnummer (for sporlys), eller 0
@@ -83,7 +87,7 @@ export class Kjede {
       for (let i = 1; i < n; i++) {
         if (!this.sover[i] || this.sover[i - 1]) continue;
         const a = this.p[i - 1], b = this.p[i];
-        if (Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) > this.deling * 1.03) this.sover[i] = false;
+        if (Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) > this.deling * 1.001) this.sover[i] = false;
       }
       for (let r = 0; r < RUNDER; r++) {
         if (A) { this.p[0][0] = A[0]; this.p[0][1] = A[1]; this.p[0][2] = A[2]; }
@@ -113,6 +117,31 @@ export class Kjede {
           }
         }
       }
+      // Båndet kan ikke strekkes: avstanden mellom patronene er fast. Fra matingen og utover dras hvert
+      // ledd etter det foran (følg lederen), så et stramt bånd alltid drar resten med seg – også ledd
+      // som ligger i ro i kveilen. Ved store rykk blir en liten del av flyttingen fart (ellers piskes båndet opp).
+      if (A && this.dras && Kjede.følgLederen) {
+        // Festet i begge ender (kasse/kveil): gå fra matingen og fra halen, og fra matingen igjen
+        const pass = H ? [1, -1, 1, -1, 1, -1, 1] : [1];
+        for (const retning of pass) {
+          const fra = retning > 0 ? 1 : n - 2, til = retning > 0 ? (H ? n - 1 : n) : 0;
+          for (let i = fra; retning > 0 ? i < til : i > til; i += retning) {
+            const a = this.p[i - retning], b = this.p[i]; // a = leddet vi følger, b = det som dras
+            const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+            const l = Math.hypot(dx, dy, dz);
+            if (l <= this.deling * Kjede.maks) continue;
+            const k = (l - this.deling) / l, mx = dx * k, my = dy * k, mz = dz * k;
+            b[0] -= mx; b[1] -= my; b[2] -= mz;
+            // Farten et rykk gir, begrenses til MAKS_RYKKFART – ellers slenges ledd som dras langt på én gang.
+            // Små rettinger tar bort farten de retter, ellers kommer båndet aldri til ro.
+            const lm = Math.abs(mx) + Math.abs(my) + Math.abs(mz);
+            const v = lm > 0.002 ? Math.min(0.12, MAKS_RYKKFART * STEG / lm) : 0;
+            const q = this.q[i];
+            q[0] -= mx * v; q[1] -= my * v; q[2] -= mz * v;
+            this.sover[i] = false;
+          }
+        }
+      }
       // Hvor mye kjeden faktisk flyttet seg i dette steget (etter festing, avstander og bakke)
       uro = 0;
       for (let i = 1; i < n; i++) {
@@ -121,23 +150,36 @@ export class Kjede {
       }
     }
     this.uro = uro / STEG; // ca. m/s
-    return this.uro > 0.01;
+    return this.uro > 0.05; // under 5 cm/s (0,2 mm per steg) synes ikke
   }
 
   /**
    * Et skudd: første patron trekkes inn i våpenet. nyttNr: en ny patron kommer ut av kassen i halen
    * (null = ingen flere – båndet blir kortere).
    */
-  trekkInn(nyttNr, styrke = 1) {
+  trekkInn(nyttNr, styrke = 1, nyPos = null) {
     if (!this.p.length) return;
     this.p.shift(); this.q.shift(); this.nr.shift(); this.sover.shift();
     if (this.sover.length) this.sover[0] = false;
     if (nyttNr != null && this.p.length) {
       const n = this.p.length, s = this.p[n - 1], f = this.p[n - 2] ?? s;
-      const ny = [2 * s[0] - f[0], 2 * s[1] - f[1], 2 * s[2] - f[2]]; // i forlengelsen av kjeden
+      const ny = nyPos ? [...nyPos] : [2 * s[0] - f[0], 2 * s[1] - f[1], 2 * s[2] - f[2]]; // ellers i forlengelsen
       this.p.push(ny); this.q.push([...ny]); this.nr.push(nyttNr); this.sover.push(false);
     }
     this.støt(styrke);
+  }
+
+  /** Legg et ledd til i halen (en patron som løftes av kveilen eller dras ut av kassen). */
+  leggTilHale(pos, nr) {
+    this.p.push([...pos]); this.q.push([...pos]); this.nr.push(nr); this.sover.push(false);
+  }
+
+  /** Hvor mye siste ledd er strukket ut over delingen (1 = riktig). */
+  get haleStrekk() {
+    const n = this.p.length;
+    if (n < 2) return 1;
+    const a = this.p[n - 2], b = this.p[n - 1];
+    return Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / this.deling;
   }
 
   /** Et skudd: et nytt tomt ledd skyves ut i utgangen (DM1-båndet ut av MG3). */
@@ -163,7 +205,8 @@ export class Kjede {
     const side = (Math.random() - 0.5) * 2; // hvilken vei denne patronen slår ut
     for (let i = 1; i < n; i++) {
       if (this.sover[i]) continue;
-      const q = this.q[i], d = Math.exp(-(i - 1) / 2.2); // sterkest nærmest åpningen
+      const q = this.q[i], p = this.p[i], d = Math.exp(-(i - 1) / 2.2); // sterkest nærmest åpningen
+      if ((p[1] - q[1]) / STEG > 0.4) continue; // allerede på vei opp: ikke bygg opp mer fart
       const opp = styrke * (0.5 + Math.random() * 0.7) * d;                 // hopper opp
       const sv = styrke * (side * 0.5 + (Math.random() - 0.5) * 0.5) * d;   // og hit og dit
       const fram = styrke * (Math.random() - 0.5) * 0.3 * d;

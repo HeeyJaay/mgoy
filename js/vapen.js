@@ -168,11 +168,18 @@ export class Vapen {
       this.sisteAvfyring = sk.tStart;
       if (m) {
         this.kastUt(m, sk.tStart);
-        const inn = this.båndInn;
-        if (inn) {
+        const inn = this.båndInn, kv = this.kveil;
+        if (inn && kv && kv.brukt < kv.punkter.length) {
+          // MG3: neste patron løftes av kveilen og henger seg på det hengende stykket
+          const pos = kv.punkter[kv.brukt], nr = kv.nr[kv.brukt];
+          kv.brukt++;
+          kv.feste = pos;
+          inn.trekkInn(nr, 1, pos);
+        } else if (inn) {
           // Fra kassen kommer en ny patron så lenge det er flere igjen enn det som ligger i båndet ute
           const iKassen = V.mating.kasse ? this.igjen - (inn.lengde - 1) : 0;
           inn.trekkInn(iKassen > 0 ? inn.nr.at(-1) + 1 : null);
+          if (kv) kv.feste = null; // kveilen er tom: enden henger fritt
         }
         if (V.båndUt) {
           const R = this.ramme(m), u = V.båndUt;
@@ -213,9 +220,10 @@ export class Vapen {
     this.kjedeFor = V.id;
     const R = this.ramme(m), mt = V.mating, pt = V.patron;
     const bakke = m.y - BAKKE_UNDER_LØP;
-    const opt = { radius: pt.diameter / 2 };
+    const opt = { radius: pt.diameter / 2, dras: true };
     const F = R.punkt(mt.x, mt.y, mt.z);
     this.båndInn = new Kjede(pt.deling, opt);
+    this.kveil = null;
     if (this.igjen <= 0) return;
     if (mt.kasse) {
       // Kasse: kort bånd fra kassens åpning opp til matingen, med litt slakk så det henger
@@ -233,30 +241,50 @@ export class Vapen {
 
   /**
    * MG3: båndet (resten av de 200) ligger i en kveil på bakken til venstre for våpenet, lagt fram og
-   * tilbake over seg selv. Fra toppen av kveilen henger det opp til matingen. Leddene i kveilen ligger
-   * i ro til båndet strammes og drar dem med seg.
+   * tilbake over seg selv. Kveilen er et lager som ligger i ro; bare delen som henger fra toppen av
+   * kveilen opp til matingen simuleres. For hvert skudd løftes én patron av kveilen og blir en del av
+   * det hengende båndet – slik båndet tas fra haugen.
    */
   leggKveil(R, F, bakke) {
-    const mt = V.mating, pt = V.patron, n = this.igjen;
+    const mt = V.mating, pt = V.patron;
     const bunn = (x, z, lag) => { const p = R.punkt(x, 0, z); p[1] = bakke + pt.diameter / 2 + lag * pt.diameter * 0.95; return p; };
     const foldLengde = 0.26, perFold = Math.floor(foldLengde / pt.deling);
-    const henger = 26; // ledd fra matingen ned til toppen av kveilen
-    const folder = Math.max(1, Math.ceil((n - henger) / perFold) + 1);
+    const folder = Math.max(1, Math.ceil(this.igjen / perFold) + 1);
     // Kveilen ligger til venstre for våpenet; foldene går på tvers (langs x), så patronene peker framover
     const x0 = mt.x - 0.18, x1 = x0 - foldLengde, kz = mt.z + 0.06;
-    // Bygg banen nedenfra (første fold på bakken) og opp, så snu den: båndet trekkes fra toppen
     const bane = [];
     for (let f = 0; f < folder; f++) {
       const z = kz + (f % 2) * 0.01, ut = f % 2 === 0;
       bane.push(bunn(ut ? x0 : x1, z, f), bunn(ut ? x1 : x0, z, f));
     }
-    const topp = bane.at(-1);
-    const ned = R.punkt(mt.x - 0.1, 0, mt.z + 0.03); ned[1] = topp[1] + 0.03;
-    bane.push(ned, F);
-    bane.reverse();
-    this.båndInn.leggUt(bane, n, this.avfyrt + 1);
-    // Leddene etter den hengende delen ligger i kveilen
-    this.båndInn.sover = this.båndInn.p.map((_, i) => i > henger);
+    bane.reverse(); // båndet tas fra toppen
+    // Det hengende stykket: fra matingen ned til der båndet går av kveilen
+    const topp = bane[0];
+    const ned = R.punkt(mt.x - 0.1, 0, mt.z + 0.03); ned[1] = topp[1] + 0.05;
+    const heng = Math.hypot(ned[0] - F[0], ned[1] - F[1], ned[2] - F[2]) + Math.hypot(topp[0] - ned[0], topp[1] - ned[1], topp[2] - ned[2]);
+    const henger = Math.min(this.igjen, Math.max(4, Math.round(heng * 1.12 / pt.deling) + 1));
+    this.båndInn.leggUt([F, ned, topp], henger, this.avfyrt + 1);
+    // Resten ligger i kveilen (første punkt er der det hengende stykket slutter, så det hoppes over)
+    const iKveil = this.igjen - henger;
+    const lager = new Kjede(pt.deling);
+    lager.leggUt(bane, iKveil + 1, 0);
+    const punkter = lager.p.slice(1, iKveil + 1);
+    // Ferdige 3D-instanser for patronene og leddene i kveilen (de ligger i ro)
+    const fram = R.vektor(0, 0, 1), data = new Float32Array(punkter.length * 13), nr = [];
+    punkter.forEach((p, i) => {
+      const a = punkter[Math.max(0, i - 1)], b = punkter[Math.min(punkter.length - 1, i + 1)];
+      let t = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+      const lt = Math.hypot(...t) || 1; t = t.map((x) => x / lt);
+      const d = fram[0] * t[0] + fram[1] * t[1] + fram[2] * t[2];
+      let c = [fram[0] - d * t[0], fram[1] - d * t[1], fram[2] - d * t[2]];
+      const lc = Math.hypot(...c) || 1; c = c.map((x) => x / lc);
+      const bb = [c[1] * t[2] - c[2] * t[1], c[2] * t[0] - c[0] * t[2], c[0] * t[1] - c[1] * t[0]];
+      const T = [p[0] - c[0] * pt.lengde * 0.55, p[1] - c[1] * pt.lengde * 0.55, p[2] - c[2] * pt.lengde * 0.55];
+      const n = this.avfyrt + henger + 1 + i;
+      nr.push(n);
+      data.set([...t, ...bb, ...c, ...T, n % 3 === 0 ? 1 : 0], i * 13);
+    });
+    this.kveil = { punkter, nr, data, brukt: 0, feste: topp };
   }
 
   /** Simuler båndene: festet i matingen (og kassen), det tomme båndet i utgangen, og løse seksjoner. */
@@ -272,10 +300,23 @@ export class Vapen {
     const inn = this.båndInn;
     if (inn?.lengde) {
       const F = R.punkt(mt.x, mt.y, mt.z), K = mt.kasse ? R.punkt(mt.kasse.x, mt.kasse.y, mt.z) : null;
-      // Halen sitter i kassen så lenge det er flere patroner der; ellers henger den fritt
+      // Halen sitter i kassen (eller ligger an mot kveilen) så lenge det er flere patroner der;
+      // ellers henger den fritt
       const iKassen = K ? this.igjen - inn.lengde : 0;
+      const kveilFeste = this.kveil?.feste;
+      const hale = K && iKassen > 0 ? () => K : kveilFeste ? () => kveilFeste : null;
       const r = rist();
-      beveger = inn.oppdater(dt, { anker: () => [F[0] + r[0], F[1] + r[1], F[2] + r[2]], hale: K && iKassen > 0 ? () => K : null, bakke }) || beveger;
+      beveger = inn.oppdater(dt, { anker: () => [F[0] + r[0], F[1] + r[1], F[2] + r[2]], hale, bakke }) || beveger;
+      // Strammes båndet mot kveilen/kassen, løftes neste patron av kveilen eller dras ut av kassen
+      for (let ekstra = 0; ekstra < 3 && inn.haleStrekk > 1.04; ekstra++) {
+        const kv = this.kveil;
+        if (kv && kv.brukt < kv.punkter.length) {
+          const pos = kv.punkter[kv.brukt];
+          inn.leggTilHale(pos, kv.nr[kv.brukt]); kv.brukt++; kv.feste = pos;
+        } else if (K && this.igjen - inn.lengde > 0) {
+          inn.leggTilHale(K, inn.nr.at(-1) + 1);
+        } else break;
+      }
     }
     if (this.båndUt?.lengde) {
       const u = V.båndUt, U = R.punkt(u.x, u.y, u.z), r = rist();
@@ -518,9 +559,14 @@ export class Vapen {
       const T = [c[0] - d[0] * halv, c[1] - d[1] * halv, c[2] - d[2] * halv];
       (h.lenke ? løse : hylser).push(...a, ...b, ...d, ...T, 0);
     }
+    const kv = this.kveil, kveil = kv ? kv.data.subarray(kv.brukt * 13) : new Float32Array(0);
+    const kveilLedd = kv ? new Float32Array(kveil) : kveil;
+    for (let i = 12; i < kveilLedd.length; i += 13) kveilLedd[i] = 0; // leddene har ingen sporlysflagg
     return [
       { mesh: "patron", data: bånd, risting: false },
       { mesh: "lenke", data: lenker, risting: false },
+      { mesh: "patron", data: kveil, risting: false },
+      { mesh: "lenke", data: kveilLedd, risting: false },
       { mesh: "hylse", data: new Float32Array(hylser), risting: false },
       { mesh: "lenke", data: new Float32Array(løse), risting: false },
     ];
