@@ -30,6 +30,8 @@
 //   (pipevarme) -> 300–400 skudd jevn ild: «Vi trenger pipebytte!». Nr. 2 melder «Klar for pipebytte»
 //                  (pipebytte) -> han bytter pipe mens nr. 2 dekker. Reagerer ikke nr. 2, gløder pipa
 //                  ved 400–500, og ved 500–600 roper han «PIPEBYTTE!» og bytter selv.
+//   Skarpskytter (HK417): ett siktet skudd per målmelding/korreksjon/gjenta, en serie på 3–5 siktede
+//                  skudd på «PÅ», mer presis på målet, magasinbytte («Magasin!») uten at nr. 2 må dekke.
 //   stans/fare  -> stanser ilden
 //
 // Ser skytteren virkelige mål (fiender), legger han seg på målet nærmest meldt retning og avstand
@@ -97,7 +99,8 @@ export class Skytter {
         this.nullstillGaffel();
         this.tilstand = "har_mål";
         this.svar("målmelding", rand(500, 900));
-        this.etter(rand(1600, 2400), () => this.salve());
+        // Skarpskytteren bruker litt lenger tid på å sikte før skuddet
+        this.etter(AKTIVT.skarpskytter ? rand(...this.doktrine.skarpskytter.sikte_s) * 1000 : rand(1600, 2400), () => this.salve());
         break;
       }
       case "bekjempet":
@@ -131,12 +134,14 @@ export class Skytter {
         this.stoppIld();
         this.tilstand = "virkning";
         this.virkningssalver = 0;
-        this.virkningMaks = this.doktrine.virkning.byger[0] + Math.floor(Math.random() * (this.doktrine.virkning.byger[1] - this.doktrine.virkning.byger[0] + 1));
+        const [b0, b1] = AKTIVT.skarpskytter ? this.doktrine.skarpskytter.serie : this.doktrine.virkning.byger;
+        this.virkningMaks = b0 + Math.floor(Math.random() * (b1 - b0 + 1));
         this.svar("på", rand(300, 500));
         this.etter(rand(500, 800), () => this.salve());
         break;
       }
       case "sveip": {
+        if (AKTIVT.skarpskytter) { this.svar("ikke_skarp", rand(300, 500)); break; }
         if (!this.sikte) { this.svar("målmelding_ikke_sett", rand(400, 700)); return; }
         this.stoppIld();
         this.tilstand = "har_mål";
@@ -197,9 +202,10 @@ export class Skytter {
       }
       case "lad_om":
         if (this.opptatt) { this.svar(this.opptatt === "pipe" ? "opptatt_pipe" : "lader", rand(300, 500)); break; }
-        this.ladOm("lad_om");
+        this.ladOm(AKTIVT.magasin ? "magasin" : "lad_om");
         break;
       case "pipebytte":
+        if (!AKTIVT.pipe) { this.svar("ikke_pipe", rand(300, 500)); break; }
         if (this.opptatt) { this.svar(this.opptatt === "pipe" ? "opptatt_pipe" : "lader", rand(300, 500)); break; }
         this.byttPipe(false);
         break;
@@ -219,10 +225,13 @@ export class Skytter {
     if (!this.sikte || !this.våpen) return;
     const { avstand, vinkel } = this.sikte;
     const virkning = this.tilstand === "virkning";
-    const antall = Math.round(rand(...(virkning ? VIRKNING_SKUDD : INNSKYTING_SKUDD)));
-    this.våpen.salve({ x: avstand * Math.sin(vinkel), z: avstand * Math.cos(vinkel) }, antall);
+    const skarp = !!AKTIVT.skarpskytter, sk = this.doktrine.skarpskytter;
+    const antall = skarp ? 1 : Math.round(rand(...(virkning ? VIRKNING_SKUDD : INNSKYTING_SKUDD)));
+    // Skarpskytteren sikter midt på målet (lavere når det ligger); MG-en legger ilden på bakken
+    const sikteHøyde = skarp ? (this.mål ? Math.min(1, Math.max(0.12, this.mål.treffhøyde * 0.55)) : 0.5) : 0;
+    this.våpen.salve({ x: avstand * Math.sin(vinkel), z: avstand * Math.cos(vinkel) }, antall, { sikteHøyde });
     if (virkning && ++this.virkningssalver < this.virkningMaks) {
-      this.etter(rand(1800, 2800), () => this.salve());
+      this.etter(skarp ? rand(...sk.mellom_s) * 1000 : rand(1800, 2800), () => this.salve());
     } else if (virkning) {
       // Ferdig med bygene: vent på melding, og be om nedslag hvis den ikke kommer
       this.tilstand = "har_mål";
@@ -330,12 +339,14 @@ export class Skytter {
 
   /** Legg våpenet på en soldat med liten feil. */
   leggPå(soldat) {
-    const mm = this.doktrine.målmelding;
+    const mm = this.doktrine.målmelding, skarp = !!AKTIVT.skarpskytter;
     const d = soldat.avstand;
     this.mål = soldat;
+    const fa = skarp ? mm.skarpskytter_avstandsfeil_andel ?? 0.01 : mm.avstandsfeil_andel ?? 0.03;
+    const fs = skarp ? mm.skarpskytter_sidefeil_m ?? 0.3 : mm.sidefeil_m ?? 1.5;
     this.sikte = {
-      avstand: Math.max(30, d * (1 + gauss() * (mm.avstandsfeil_andel ?? 0.03))),
-      vinkel: Math.atan2(soldat.x, soldat.z) + gauss() * (mm.sidefeil_m ?? 1.5) / d,
+      avstand: Math.max(30, d * (1 + gauss() * fa)),
+      vinkel: Math.atan2(soldat.x, soldat.z) + gauss() * fs / d,
     };
   }
 
@@ -404,14 +415,15 @@ export class Skytter {
   get lader() { return !!this.opptatt; }
 
   /** Båndet/kassen er tom: stans, lad om og meld klar. */
-  tomt() { this.ladOm("tomt"); }
+  tomt() { this.ladOm(AKTIVT.magasin ? "magasin" : "tomt"); }
 
   /** Lad om (tomt, eller på kommando «Lad om!»). */
   ladOm(frase = "lad_om") {
     if (this.opptatt) return;
     this.stoppIld();
     this.opptatt = "lader";
-    this.påLading(true, frase === "tomt" ? "tomt" : "lader");
+    // Magasinbytte på HK417 går fort – nr. 2 trenger ikke dekke
+    if (!AKTIVT.magasin) this.påLading(true, frase === "tomt" ? "tomt" : "lader");
     this.svar(frase, rand(200, 400));
     clearTimeout(this.ladeTimer);
     this.ladeTimer = setTimeout(() => {
@@ -437,7 +449,7 @@ export class Skytter {
   ferdig() {
     this.opptatt = null;
     this.tilstand = this.sikte ? "har_mål" : "klar";
-    this.påLading(false);
+    if (!AKTIVT.magasin) this.påLading(false);
     this.svar("klar", 0);
   }
 

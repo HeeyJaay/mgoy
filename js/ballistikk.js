@@ -72,6 +72,23 @@ export const VÅPEN = {
   },
 };
 
+// Skarpskytter: HK417 med kikkertsikte, demper og tobeinsstøtte. Enkeltskudd fra 20-skuddsmagasin,
+// ingen sporlys. Skytteren tar ett skudd per kommando (serie på «PÅ»), med liten spredning.
+VÅPEN.hk417 = {
+  id: "hk417", navn: "HK417", kaliber: "7,62 × 51 mm", modell: "assets/modeller/hk417/hk417",
+  skarpskytter: true, magasin: true,
+  v0: 790, luftmotstand: 0.00087,
+  kadens: 60,              // (brukes bare til tidsberegning – skytes enkeltskudd)
+  sporlys: false, sporlysBrenner: 0,
+  spredning: { side: 0.15e-3, høyde: 0.15e-3 }, // ca. 1 MOA
+  klatring: 0,
+  flamme: { lengde: 0.12, tunger: [0, 0] }, // demper: nesten ingen flamme
+  lyd: 1.5,
+  patron: { type: "7.62", lengde: 0.071, diameter: 0.012, hylse: 0.051, deling: 0.0127 },
+  mating: null, utkast: { x: 0.025, y: 0.005, z: -0.74, retning: "høyre" }, bånd: null, lenker: null,
+  ammunisjon: 20, omlading_s: [3, 4],
+};
+
 /** Våpenet skytteren har nå. Endres med velgVåpen(); samme objekt hele tiden, så importen er «levende». */
 export const AKTIVT = { ...VÅPEN.mg3 };
 export function velgVåpen(id) {

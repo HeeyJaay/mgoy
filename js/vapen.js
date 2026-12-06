@@ -52,7 +52,8 @@ export class Vapen {
 
   /** Grense for «Snart tom!» (trekkes på nytt for hvert bånd). */
   nyttBånd() {
-    const [a, b] = V.snartTom ?? [30, 40];
+    if (!V.snartTom) { this.snartTomVed = -1; this.snartTomMeldt = true; return; } // magasin: ingen «Snart tom»
+    const [a, b] = V.snartTom;
     this.snartTomVed = Math.round(a + Math.random() * (b - a));
     this.snartTomMeldt = false;
   }
@@ -74,6 +75,7 @@ export class Vapen {
 
   /** Hvor mye pipa gløder (0–1). */
   glød(nå = performance.now()) {
+    if (!V.pipe) return 0;
     const g = this.pipeGrense, v = this.varme(nå);
     return Math.max(0, Math.min(1, (v - g.glød) / Math.max(1, g.krav - g.glød)));
   }
@@ -120,10 +122,12 @@ export class Vapen {
    * Skyt en salve mot bakkepunktet {x, z}. sveip: [fra, til] i radianer relativt til målet – våpenet
    * føres jevnt fra side til side gjennom bygen. Returnerer bygens varighet i ms.
    */
-  salve(mål, antall, { sveip = null } = {}) {
+  salve(mål, antall, { sveip = null, sikteHøyde = 0 } = {}) {
     const m = this.munning();
     antall = Math.min(antall, this.igjen - this.planlagt); // ikke flere enn det er igjen i båndet
     if (!m || antall <= 0 || !this.legg(mål)) return 0;
+    // Skarpskytter: sikt på et punkt over bakken (midt på målet), ikke på bakken foran det
+    if (sikteHøyde) this.retning.el += sikteHøyde / Math.hypot(mål.x - m.x, mål.z - m.z);
     const { az, el } = this.retning;
     const nå = performance.now(), intervall = 60000 / V.kadens, forsink = 60;
     const sveipAz = (i) => sveip ? sveip[0] + (sveip[1] - sveip[0]) * (antall > 1 ? i / (antall - 1) : 0.5) : 0;
@@ -137,7 +141,7 @@ export class Vapen {
       const bane = simuler(m, { x: V.v0 * Math.cos(e) * Math.sin(a), y: V.v0 * Math.sin(e), z: V.v0 * Math.cos(e) * Math.cos(a) });
       // Patronnummeret i båndet (samme nummerering som båndet tegnes med): hver tredje er sporlys
       this.teller++;
-      const sporlys = (førsteNr + i) % 3 === 0;
+      const sporlys = V.sporlys !== false && (førsteNr + i) % 3 === 0;
       const s = { tStart: nå + forsink + i * intervall, bane, sporlys, frø: Math.random(), rikosjett: null };
       if (bane.treff) s.sprut = lagSprut(bane.treff, materialeFraFarge(this.underlag(bane.treff.x, bane.treff.z)), s.frø);
       if (sporlys && bane.treff && Math.random() < 0.4) s.rikosjett = lagRikosjett(bane.treff);
@@ -206,8 +210,8 @@ export class Vapen {
       // Pipevarme og meldinger
       this.varmeVerdi = this.varme(sk.tStart) + 1; this.varmeT = sk.tStart;
       const h = this.varmeVerdi, g = this.pipeGrense;
-      if (!this.pipeVarslet && h >= g.varsel) { this.pipeVarslet = true; this.påPipeVarsel?.(); }
-      if (!this.pipeKrevd && h >= g.krav) { this.pipeKrevd = true; this.stopp(); this.påPipeKrav?.(); }
+      if (V.pipe && !this.pipeVarslet && h >= g.varsel) { this.pipeVarslet = true; this.påPipeVarsel?.(); }
+      if (V.pipe && !this.pipeKrevd && h >= g.krav) { this.pipeKrevd = true; this.stopp(); this.påPipeKrav?.(); }
       if (!this.snartTomMeldt && this.igjen > 0 && this.igjen <= this.snartTomVed) { this.snartTomMeldt = true; this.påSnartTom?.(); }
       if (m) {
         this.kastUt(m, sk.tStart);
@@ -220,8 +224,8 @@ export class Vapen {
           inn.trekkInn(nr, 1, pos);
         } else if (inn) {
           // Fra kassen kommer en ny patron så lenge det er flere igjen enn det som ligger i båndet ute
-          const iKassen = V.mating.kasse ? this.igjen - (inn.lengde - 1) : 0;
-          inn.trekkInn(iKassen > 0 ? inn.nr.at(-1) + 1 : null);
+          const iKassen = V.mating?.kasse ? this.igjen - (inn.lengde - 1) : 0;
+          if (inn.lengde) inn.trekkInn(iKassen > 0 ? inn.nr.at(-1) + 1 : null);
           // (kveilen er tom: enden blir liggende der den er til båndet løfter den – se oppdaterKjeder)
         }
         if (V.båndUt) {
@@ -265,10 +269,10 @@ export class Vapen {
     const R = this.ramme(m), mt = V.mating, pt = V.patron;
     const bakke = m.y - BAKKE_UNDER_LØP;
     const opt = { radius: pt.diameter / 2, dras: true };
-    const F = R.punkt(mt.x, mt.y, mt.z);
     this.båndInn = new Kjede(pt.deling, opt);
     this.kveil = null;
-    if (this.igjen <= 0) return;
+    if (this.igjen <= 0 || !mt) return; // magasinvåpen: ikke noe bånd
+    const F = R.punkt(mt.x, mt.y, mt.z);
     if (mt.kasse) {
       // Kasse: kort bånd fra kassens åpning opp til matingen, med litt slakk så det henger
       const K = R.punkt(mt.kasse.x, mt.kasse.y, mt.z);
@@ -352,7 +356,7 @@ export class Vapen {
     const rist = () => this.ristV ? this.ristV.map((x) => x * dø) : [0, 0, 0];
     let beveger = false;
     const inn = this.båndInn;
-    if (inn?.lengde) {
+    if (inn?.lengde && mt) {
       const F = R.punkt(mt.x, mt.y, mt.z), K = mt.kasse ? R.punkt(mt.kasse.x, mt.kasse.y, mt.z) : null;
       // Halen sitter i kassen (eller ligger an mot kveilen) så lenge det er flere patroner der;
       // ellers henger den fritt
@@ -508,6 +512,7 @@ export class Vapen {
   /** Båndets bane og patronene som ligger i det nå: {R, ved, L, F, runder:[{nr, q}]} (q i modellkoordinater). */
   båndRunder(m, nå) {
     const R = this.ramme(m), mt = V.mating, pt = V.patron;
+    if (!mt) return { R, ved: () => [0, 0, 0], L: 0, F: [0, 0, 0], runder: [] };
     const F = [mt.x, mt.y, mt.z];
     let C, E;
     if (mt.kasse) { E = [mt.kasse.x, mt.kasse.y, mt.z]; C = [(mt.x + mt.kasse.x) / 2, Math.max(mt.y, mt.kasse.y) + 0.05, mt.z]; }

@@ -1,0 +1,40 @@
+{
+  "kilde": "hk_416.obj",
+  "enhet": "m",
+  "hjørner": 49392,
+  "trekanter": 34288,
+  "buffere": {
+    "posisjon": {
+      "type": "Float32Array",
+      "offset": 0,
+      "lengde": 148176
+    },
+    "normal": {
+      "type": "Int16Array",
+      "offset": 592704,
+      "lengde": 148176
+    },
+    "materiale": {
+      "type": "Uint8Array",
+      "offset": 889056,
+      "lengde": 49392
+    },
+    "indeks": {
+      "type": "Uint16Array",
+      "offset": 938448,
+      "lengde": 102864
+    },
+    "uv": {
+      "type": "Float32Array",
+      "offset": 1144176,
+      "lengde": 98784
+    }
+  },
+  "tekstur": "hk416.png",
+  "sikte": {
+    "x": -0.001,
+    "y": 0.0839,
+    "zBak": -0.5495,
+    "zFram": -0.4323
+  }
+}

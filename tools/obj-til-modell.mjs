@@ -1,14 +1,18 @@
 // Gjør om Wavefront OBJ-modeller av våpnene til et kompakt format som appen laster med WebGL.
-// Bruk: node tools/obj-til-modell.mjs <modell-id> [<modell-id> …]     (f.eks. mg42, m240, m249, eller "alle")
-// Lager <ut>.json (beskrivelse) og <ut>.bin (posisjoner, normaler, materialer, indekser).
+// Bruk: node tools/obj-til-modell.mjs <modell-id> [<modell-id> …]     (f.eks. mg42, hk416, eller "alle")
+// Lager <ut>.json (beskrivelse), <ut>.bin (posisjoner, normaler, materialer, indekser, ev. UV) og ev. en
+// tekstur (<ut>.png).
 //
 // Koordinater ut: meter, origo i munningen på løpets akse, x høyre (sett bakfra), y opp, z framover
 // langs løpet – samme akser som resten av simulatoren. Hver kildemodell har egne akser og enheter,
 // beskrevet i MODELLER under. Leser fila linje for linje, så store OBJ-filer (50+ MB) går fint.
-import { createReadStream } from "node:fs";
+//
+// Materialkoder (se modell3d.js): 0 stål, 1 plast, 6 tekstur, 7 glass (linse).
+import { createReadStream, readFileSync } from "node:fs";
 import { writeFile, mkdir } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { dirname } from "node:path";
+import { deflateSync } from "node:zlib";
 
 const MODELLER = {
   // MG42 (3ds Max, høyrehendt, y opp, munningen mot +z). Akse og munning målt i modellen,
@@ -32,66 +36,141 @@ const MODELLER = {
     skala: 0.01, framover: "-z", rutenett: 0.0015,
     fjernBånd: { z: [-0.8, -0.45] },
   },
+  // HK416 (Maya, y opp, munningen mot +z). Enhetene stemmer ikke med «centimeters» i fila, så den
+  // skaleres til virkelig lengde (14,5"-pipe, kolbe ute: ca. 0,87 m). Klappsiktene er fjernet; et
+  // rødpunktsikte (scope05) er montert på skinna over kassen. Basisfargen tas fra teksturen.
+  hk416: {
+    kilde: "assets/modeller/hk416/kilde/hk_416.obj", ut: "assets/modeller/hk416/hk416",
+    lengde: 0.87, framover: "+z", utelat: ["hk_416 hk_416_sights"],
+    tekstur: { fil: "assets/modeller/hk416/kilde/hk_416_basecolor.tga", ut: "assets/modeller/hk416/hk416.png", krymp: 2 },
+    tillegg: [{
+      navn: "rødpunkt", kilde: "assets/modeller/optikk/kilde/scope05.obj", skala: 0.01, framover: "+z",
+      fot: [0, 22.4, 4], // skinna over kassen (kildekoordinater i HK416-modellen)
+      sikteAkse: [-0.3, 4.4], // rørets akse i optikkmodellen (x, y) – sirkeltilpasset tverrsnitt
+    }],
+  },
+  // HK417A1 (Blender, y opp, munningen mot −x). Med demper, kikkertsikte og tobeinsstøtte. Skaleres til
+  // ca. 1,12 m med demper. Løse patroner/hylser i modellen fjernes; støttebena felles ned.
+  hk417: {
+    kilde: "assets/modeller/hk417/kilde/hk417a1_parts.obj", ut: "assets/modeller/hk417/hk417",
+    lengde: 1.12, framover: "-x", utelat: ["hk417a1_empty_shell", "hk417a1_bullet"],
+    materialer: { lense: 7 },
+    roter: {
+      hk417a1_bipod_leg_L: { akse: "z", grader: 82, pivot: [-11.15, 0.68, 0.45], spre: [0, 0, 0.55] },
+      hk417a1_bipod_leg_R: { akse: "z", grader: 82, pivot: [-11.15, 0.68, -0.45], spre: [0, 0, -0.55] },
+    },
+    sikte: { gruppe: "hk417a1_scope" },
+  },
 };
 
 const GLATT_GRADER = 40; // kanter skarpere enn dette får egne normaler når normalene regnes ut
 
-async function konverter(id) {
-  const M = MODELLER[id];
-  if (!M) throw new Error(`ukjent modell «${id}» (kjenner ${Object.keys(MODELLER).join(", ")})`);
-  const t0 = Date.now();
+/** Kildeakser -> simulatorens akser (meter). Alle speiler den høyrehendte kilden til venstrehendt. */
+function aksefunksjon(framover) {
+  switch (framover) {
+    case "+z": return ([x, y, z]) => [-x, y, z];
+    case "-z": return ([x, y, z]) => [x, y, -z];
+    case "-x": return ([x, y, z]) => [-z, y, -x];
+    case "+x": return ([x, y, z]) => [z, y, x];
+  }
+  throw new Error(`ukjent framover «${framover}»`);
+}
 
-  // ---- 1. Les OBJ: alle hjørner/normaler, flater bare fra valgte grupper
-  const V = [], N = [];
-  const flater = []; // {v:[…], n:[…], mat}
-  let gruppe = "", plast = false;
-  const valgt = M.grupper ? new Set(M.grupper) : null;
+/** Les en OBJ: alle hjørner/normaler/UV, flater fra valgte grupper (uten utelatte). */
+async function lesObj(M) {
+  const V = [], N = [], T = [];
+  const flater = []; // {v:[…], n:[…], t:[…], mat, gruppe}
+  let gruppe = "", mtl = "";
+  const valgt = M.grupper ? new Set(M.grupper) : null, utelat = new Set(M.utelat ?? []);
   for await (const linje of createInterface({ input: createReadStream(M.kilde), crlfDelay: Infinity })) {
     const c0 = linje.charCodeAt(0);
     if (c0 === 118) { // v, vn, vt
-      if (linje.startsWith("v ")) { const p = linje.trim().split(/\s+/); V.push(+p[1], +p[2], +p[3]); }
-      else if (linje.startsWith("vn ")) { const p = linje.trim().split(/\s+/); N.push(+p[1], +p[2], +p[3]); }
+      const p = linje.trim().split(/\s+/);
+      if (p[0] === "v") V.push(+p[1], +p[2], +p[3]);
+      else if (p[0] === "vn") N.push(+p[1], +p[2], +p[3]);
+      else if (p[0] === "vt") T.push(+p[1], +p[2]);
     } else if (linje.startsWith("g ") || linje.startsWith("o ")) {
       gruppe = linje.slice(2).trim();
-      plast = !!M.plast?.includes(gruppe);
-    } else if (linje.startsWith("f ") && (!valgt || valgt.has(gruppe))) {
-      const v = [], n = [];
-      for (const t of linje.slice(2).trim().split(/\s+/)) {
-        const [vi, , ni] = t.split("/");
+    } else if (linje.startsWith("usemtl ")) {
+      mtl = linje.slice(7).trim();
+    } else if (linje.startsWith("f ") && (!valgt || valgt.has(gruppe)) && !utelat.has(gruppe)) {
+      const v = [], n = [], t = [];
+      for (const s of linje.slice(2).trim().split(/\s+/)) {
+        const [vi, ti, ni] = s.split("/");
         v.push(+vi < 0 ? V.length / 3 + +vi : +vi - 1);
+        t.push(ti ? (+ti < 0 ? T.length / 2 + +ti : +ti - 1) : -1);
         n.push(ni ? (+ni < 0 ? N.length / 3 + +ni : +ni - 1) : -1);
       }
-      flater.push({ v, n, mat: plast ? 1 : 0 });
+      let mat = M.tekstur ? 6 : M.plast?.includes(gruppe) ? 1 : 0;
+      if (M.materialer?.[mtl] !== undefined) mat = M.materialer[mtl];
+      flater.push({ v, n, t, mat, gruppe });
     }
   }
-  if (!flater.length) throw new Error("fant ingen flater (sjekk gruppenavn)");
+  if (!flater.length) throw new Error(`${M.kilde}: fant ingen flater (sjekk gruppenavn)`);
+  return { V, N, T, flater };
+}
 
-  // ---- 2. Transformer til simulatorens akser (meter, x høyre, y opp, z framover)
-  // +z framover: (x, y, z) -> (−x, y, z); −z framover: (x, y, z) -> (x, y, −z). Begge speiler den
-  // høyrehendte kilden over til simulatorens venstrehendte akser.
-  const fz = M.framover === "+z" ? 1 : -1;
-  const T = (i) => [-fz * V[3 * i] * M.skala, V[3 * i + 1] * M.skala, fz * V[3 * i + 2] * M.skala];
-  const TN = (i) => [-fz * N[3 * i], N[3 * i + 1], fz * N[3 * i + 2]];
+/** Roter grupper (f.eks. støtteben) i kildekoordinater: om akse x/y/z gjennom pivot, og flytt (spre). */
+function roterGrupper(M, V, flater) {
+  if (!M.roter) return;
+  const gjort = new Set();
+  for (const f of flater) {
+    const r = M.roter[f.gruppe];
+    if (!r) continue;
+    const a = r.grader * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), [px, py, pz] = r.pivot;
+    for (const i of f.v) {
+      if (gjort.has(i)) continue;
+      gjort.add(i);
+      let x = V[3 * i] - px, y = V[3 * i + 1] - py, z = V[3 * i + 2] - pz;
+      if (r.akse === "z") [x, y] = [x * c - y * s, x * s + y * c];
+      else if (r.akse === "x") [y, z] = [y * c - z * s, y * s + z * c];
+      else [x, z] = [x * c + z * s, -x * s + z * c];
+      const [dx, dy, dz] = r.spre ?? [0, 0, 0];
+      V[3 * i] = x + px + dx; V[3 * i + 1] = y + py + dy; V[3 * i + 2] = z + pz + dz;
+    }
+  }
+}
 
-  // Brukte hjørner, munning og løpets akse
+/**
+ * Bygg trekanter for én modell (eller ett tillegg). normaliser: flytt origo til munningen/løpets akse.
+ * Returnerer {ut: {pos, nor, mat, uv, idx}, tilSim (kildepunkt -> simulatorpunkt), fjernet}.
+ */
+async function bygg(M, { normaliser = true } = {}) {
+  const { V, N, T: VT, flater } = await lesObj(M);
+  roterGrupper(M, V, flater);
+  const akser = aksefunksjon(M.framover);
   const brukt = new Set(); for (const f of flater) for (const i of f.v) brukt.add(i);
-  let munning, akse;
-  if (M.munning !== undefined) {
-    munning = fz * M.munning * M.skala;
-    akse = { x: -fz * M.akse.x * M.skala, y: M.akse.y * M.skala };
-  } else {
-    // Munningen = fremste punkt; aksen = midten av det som ligger innen 3 mm bak munningen
-    munning = -Infinity;
-    for (const i of brukt) munning = Math.max(munning, T(i)[2]);
-    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-    for (const i of brukt) { const [x, y, z] = T(i); if (z > munning - 0.003) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } }
-    akse = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+
+  // Skala: fast, eller fra ønsket totallengde langs løpet
+  let skala = M.skala;
+  if (M.lengde) {
+    let z0 = Infinity, z1 = -Infinity;
+    for (const i of brukt) { const z = akser([V[3 * i], V[3 * i + 1], V[3 * i + 2]])[2]; z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+    skala = M.lengde / (z1 - z0);
+  }
+  const T = (i) => akser([V[3 * i], V[3 * i + 1], V[3 * i + 2]]).map((x) => x * skala);
+  const TN = (i) => akser([N[3 * i], N[3 * i + 1], N[3 * i + 2]]);
+
+  // Munning og løpets akse
+  let munning = 0, akse = { x: 0, y: 0 };
+  if (normaliser) {
+    if (M.munning !== undefined) {
+      const m = akser([M.akse.x, M.akse.y, 0]).map((x) => x * skala), mz = akser([0, 0, M.munning])[2] * skala;
+      munning = M.framover === "+z" || M.framover === "-z" ? mz : 0;
+      akse = { x: m[0], y: m[1] };
+    } else {
+      // Munningen = fremste punkt; aksen = midten av det som ligger innen 3 mm bak munningen
+      munning = -Infinity;
+      for (const i of brukt) munning = Math.max(munning, T(i)[2]);
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const i of brukt) { const [x, y, z] = T(i); if (z > munning - 0.003) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } }
+      akse = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+    }
   }
   const flytt = (p) => [p[0] - akse.x, p[1] - akse.y, p[2] - munning];
+  const tilSim = (kp) => flytt(akser(kp).map((x) => x * skala));
 
-  // ---- 2b. Fjern det faste patronbåndet (valgfritt): små, løse deler (patroner, lenker) i området ved
-  // matingen. Finner sammenhengende deler (felles hjørner) og dropper dem som er på størrelse med en
-  // patron eller lenke og ligger til venstre for/over løpets akse.
+  // Fjern det faste patronbåndet (valgfritt): små, løse deler i området ved matingen
   let fjernet = 0;
   if (M.fjernBånd) {
     const forelder = new Map();
@@ -104,8 +183,7 @@ async function konverter(id) {
       let b = boks.get(r); if (!b) boks.set(r, b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
       for (let k = 0; k < 3; k++) { b[k] = Math.min(b[k], p[k]); b[k + 3] = Math.max(b[k + 3], p[k]); }
     }
-    const [z0, z1] = M.fjernBånd.z;
-    const bort = new Set();
+    const [z0, z1] = M.fjernBånd.z, bort = new Set();
     for (const [r, b] of boks) {
       const dx = b[3] - b[0], dy = b[4] - b[1], dz = b[5] - b[2];
       const liten = dz < 0.085 && Math.max(dx, dy) < 0.045 && Math.min(dx, dy) < 0.022;
@@ -118,13 +196,12 @@ async function konverter(id) {
     brukt.clear(); for (const f of flater) for (const i of f.v) brukt.add(i);
   }
 
-  // ---- 3. Forenkling (valgfritt): slå sammen hjørner i et rutenett
-  let pos = new Map(); // kildeindeks -> [x,y,z] (transformert)
+  // Forenkling (valgfritt): slå sammen hjørner i et rutenett
+  let pos = new Map();
   for (const i of brukt) pos.set(i, flytt(T(i)));
   let fl = flater;
   if (M.rutenett) {
-    const celle = new Map(), ny = new Map(); let n = 0;
-    const sum = [];
+    const celle = new Map(), ny = new Map(), sum = []; let n = 0;
     for (const [i, p] of pos) {
       const k = `${Math.round(p[0] / M.rutenett)},${Math.round(p[1] / M.rutenett)},${Math.round(p[2] / M.rutenett)}`;
       let c = celle.get(k);
@@ -142,25 +219,29 @@ async function konverter(id) {
         const k = [...t].sort((a, b) => a - b).join(",");
         if (sett.has(k)) continue;
         sett.add(k);
-        fl.push({ v: t, n: [-1, -1, -1], mat: f.mat });
+        fl.push({ v: t, n: [-1, -1, -1], t: [-1, -1, -1], mat: f.mat });
       }
     }
   }
 
-  // ---- 4. Trekanter og normaler (fra fila, ellers regnet ut med glatting innen GLATT_GRADER)
+  // Trekanter og normaler (fra fila, ellers regnet ut med glatting innen GLATT_GRADER)
   const tri = [];
-  for (const f of fl) for (let i = 1; i + 1 < f.v.length; i++) tri.push({ v: [f.v[0], f.v[i], f.v[i + 1]], n: [f.n[0], f.n[i], f.n[i + 1]], mat: f.mat });
+  for (const f of fl) for (let i = 1; i + 1 < f.v.length; i++) tri.push({ v: [f.v[0], f.v[i], f.v[i + 1]], n: [f.n[0], f.n[i], f.n[i + 1]], t: [f.t[0], f.t[i], f.t[i + 1]], mat: f.mat });
   const harNormaler = N.length > 0 && tri.every((t) => t.n[0] >= 0);
-  const ut = { pos: [], nor: [], mat: [], idx: [] };
+  const medUV = !!M.tekstur;
+  const ut = { pos: [], nor: [], mat: [], uv: [], idx: [] };
   const nøkler = new Map();
-  const leggTil = (p, n, mat, k) => {
+  const leggTil = (p, n, mat, uv, k) => {
     let i = nøkler.get(k);
-    if (i === undefined) { i = ut.pos.length / 3; nøkler.set(k, i); ut.pos.push(...p); ut.nor.push(...n); ut.mat.push(mat); }
+    if (i === undefined) { i = ut.pos.length / 3; nøkler.set(k, i); ut.pos.push(...p); ut.nor.push(...n); ut.mat.push(mat); ut.uv.push(...uv); }
     return i;
   };
   const enhet = (a) => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+  const uvFor = (ti) => (medUV && ti >= 0 ? [VT[2 * ti], VT[2 * ti + 1]] : [0, 0]);
   if (harNormaler) {
-    for (const t of tri) for (let j = 0; j < 3; j++) ut.idx.push(leggTil(pos.get(t.v[j]), enhet(TN(t.n[j])), t.mat, `${t.v[j]}/${t.n[j]}/${t.mat}`));
+    for (const t of tri) for (let j = 0; j < 3; j++) {
+      ut.idx.push(leggTil(pos.get(t.v[j]), enhet(TN(t.n[j])), t.mat, uvFor(t.t[j]), `${t.v[j]}/${t.n[j]}/${medUV ? t.t[j] : ""}/${t.mat}`));
+    }
   } else {
     const fn = tri.map((t) => {
       const [a, b, c] = t.v.map((i) => pos.get(i));
@@ -179,13 +260,91 @@ async function konverter(id) {
           if (d >= grense) { s[0] += fn[tj][0]; s[1] += fn[tj][1]; s[2] += fn[tj][2]; }
         }
         const n = enhet(s);
-        const k = `${t.v[j]}/${Math.round(n[0] * 50)},${Math.round(n[1] * 50)},${Math.round(n[2] * 50)}/${t.mat}`;
-        ut.idx.push(leggTil(pos.get(t.v[j]), n, t.mat, k));
+        const k = `${t.v[j]}/${Math.round(n[0] * 50)},${Math.round(n[1] * 50)},${Math.round(n[2] * 50)}/${medUV ? t.t[j] : ""}/${t.mat}`;
+        ut.idx.push(leggTil(pos.get(t.v[j]), n, t.mat, uvFor(t.t[j]), k));
       }
     });
   }
 
-  // ---- 5. Skriv json + bin
+  // Sikte (kikkert i modellen): aksen = midten av gruppens boks, og dens lengde
+  let sikte = null;
+  if (M.sikte?.gruppe) {
+    const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    for (const f of flater) if (f.gruppe === M.sikte.gruppe) for (const i of f.v) { const p = flytt(T(i)); for (let k = 0; k < 3; k++) { b[k] = Math.min(b[k], p[k]); b[k + 3] = Math.max(b[k + 3], p[k]); } }
+    // Høyden måles ved okularet (bakerste 2 cm), der tårnene ikke drar midten opp
+    let y0 = Infinity, y1 = -Infinity, x0 = Infinity, x1 = -Infinity;
+    for (const f of flater) if (f.gruppe === M.sikte.gruppe) for (const i of f.v) { const p = flytt(T(i)); if (p[2] < b[2] + 0.02) { y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); } }
+    sikte = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, zBak: b[2], zFram: b[5] };
+  }
+  return { ut, tilSim, akser, skala, fjernet, sikte, medUV };
+}
+
+/** Les en ukomprimert TGA (24/32 bit) og krymp den med en heltallsfaktor. Returnerer {b, h, rgb}. */
+function lesTga(fil, krymp = 1) {
+  const d = readFileSync(fil);
+  const idLen = d[0], type = d[2], B = d.readUInt16LE(12), H = d.readUInt16LE(14), bpp = d[16], desc = d[17];
+  if (type !== 2) throw new Error(`${fil}: bare ukomprimert TGA støttes (type ${type})`);
+  const px = bpp / 8, start = 18 + idLen, ovenfra = (desc & 0x20) !== 0;
+  const b = Math.floor(B / krymp), h = Math.floor(H / krymp), rgb = Buffer.alloc(b * h * 3);
+  for (let y = 0; y < h; y++) for (let x = 0; x < b; x++) {
+    let r = 0, g = 0, bl = 0;
+    for (let j = 0; j < krymp; j++) for (let i = 0; i < krymp; i++) {
+      const sy = y * krymp + j, kildeY = ovenfra ? sy : H - 1 - sy; // PNG: øverste rad først
+      const o = start + (kildeY * B + x * krymp + i) * px;
+      bl += d[o]; g += d[o + 1]; r += d[o + 2];
+    }
+    const n = krymp * krymp, o = (y * b + x) * 3;
+    rgb[o] = Math.round(r / n); rgb[o + 1] = Math.round(g / n); rgb[o + 2] = Math.round(bl / n);
+  }
+  return { b, h, rgb };
+}
+
+function skrivPng(fil, { b, h, rgb }) {
+  const raw = Buffer.alloc((b * 3 + 1) * h);
+  for (let y = 0; y < h; y++) rgb.copy(raw, y * (b * 3 + 1) + 1, y * b * 3, (y + 1) * b * 3);
+  const tabell = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; tabell[n] = c >>> 0; }
+  const crc = (bf) => { let x = 0xffffffff; for (const v of bf) x = tabell[(x ^ v) & 255] ^ (x >>> 8); return (x ^ 0xffffffff) >>> 0; };
+  const bit = (type, data) => { const l = Buffer.alloc(4); l.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([l, td, c]); };
+  const ih = Buffer.alloc(13); ih.writeUInt32BE(b, 0); ih.writeUInt32BE(h, 4); ih[8] = 8; ih[9] = 2;
+  return writeFile(fil, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), bit("IHDR", ih), bit("IDAT", deflateSync(raw, { level: 9 })), bit("IEND", Buffer.alloc(0))]));
+}
+
+async function konverter(id) {
+  const M = MODELLER[id];
+  if (!M) throw new Error(`ukjent modell «${id}» (kjenner ${Object.keys(MODELLER).join(", ")})`);
+  const t0 = Date.now();
+  const hoved = await bygg(M);
+  const ut = hoved.ut;
+  let sikte = hoved.sikte;
+
+  // Tillegg (optikk): bygges for seg, og flyttes så foten (midt under) står på oppgitt punkt
+  for (const A of M.tillegg ?? []) {
+    const del = await bygg(A, { normaliser: false });
+    const p = del.ut.pos, b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) { b[k] = Math.min(b[k], p[i + k]); b[k + 3] = Math.max(b[k + 3], p[i + k]); }
+    const fot = hoved.tilSim(A.fot);
+    const d = [fot[0] - (b[0] + b[3]) / 2, fot[1] - b[1], fot[2] - (b[2] + b[5]) / 2];
+    const o = ut.pos.length / 3;
+    for (let i = 0; i < p.length; i += 3) ut.pos.push(p[i] + d[0], p[i + 1] + d[1], p[i + 2] + d[2]);
+    ut.nor.push(...del.ut.nor); ut.mat.push(...del.ut.mat);
+    for (let i = 0; i < p.length / 3; i++) ut.uv.push(0, 0);
+    for (const i of del.ut.idx) ut.idx.push(i + o);
+    if (A.sikteAkse) {
+      const a = del.tilSim([A.sikteAkse[0], A.sikteAkse[1], 0]);
+      sikte = { x: a[0] + d[0], y: a[1] + d[1], zBak: b[2] + d[2], zFram: b[5] + d[2] };
+    }
+  }
+
+  // Tekstur
+  let tekstur = null;
+  if (M.tekstur) {
+    const bilde = lesTga(M.tekstur.fil, M.tekstur.krymp ?? 1);
+    await mkdir(dirname(M.tekstur.ut), { recursive: true });
+    await skrivPng(M.tekstur.ut, bilde);
+    tekstur = M.tekstur.ut.split("/").pop();
+  }
+
+  // Skriv json + bin
   const antall = ut.pos.length / 3;
   const Indeks = antall < 65536 ? Uint16Array : Uint32Array;
   const biter = [
@@ -194,7 +353,10 @@ async function konverter(id) {
     ["materiale", Uint8Array.from(ut.mat)],
     ["indeks", Indeks.from(ut.idx)],
   ];
+  if (tekstur) biter.push(["uv", new Float32Array(ut.uv)]);
   const meta = { kilde: M.kilde.split("/").pop(), enhet: "m", hjørner: antall, trekanter: ut.idx.length / 3, buffere: {} };
+  if (tekstur) meta.tekstur = tekstur;
+  if (sikte) meta.sikte = Object.fromEntries(Object.entries(sikte).map(([k, v]) => [k, +v.toFixed(4)]));
   const deler = [];
   let offset = 0;
   for (const [navn, a] of biter) {
@@ -211,8 +373,8 @@ async function konverter(id) {
 
   const min = [Infinity, Infinity, Infinity], maks = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < ut.pos.length; i++) { const k = i % 3; min[k] = Math.min(min[k], ut.pos[i]); maks[k] = Math.max(maks[k], ut.pos[i]); }
-  console.log(`${id}: ${antall} hjørner, ${ut.idx.length / 3} trekanter, ${(offset / 1024 / 1024).toFixed(2)} MB, ${((Date.now() - t0) / 1000).toFixed(1)} s` + (fjernet ? ` (fjernet ${fjernet} flater bånd)` : ""));
-  console.log(`  utstrekning (m): x ${min[0].toFixed(3)}…${maks[0].toFixed(3)}  y ${min[1].toFixed(3)}…${maks[1].toFixed(3)}  z ${min[2].toFixed(3)}…${maks[2].toFixed(3)}`);
+  console.log(`${id}: ${antall} hjørner, ${ut.idx.length / 3} trekanter, ${(offset / 1024 / 1024).toFixed(2)} MB, ${((Date.now() - t0) / 1000).toFixed(1)} s` + (hoved.fjernet ? ` (fjernet ${hoved.fjernet} flater bånd)` : ""));
+  console.log(`  utstrekning (m): x ${min[0].toFixed(3)}…${maks[0].toFixed(3)}  y ${min[1].toFixed(3)}…${maks[1].toFixed(3)}  z ${min[2].toFixed(3)}…${maks[2].toFixed(3)}` + (sikte ? `  sikte ${JSON.stringify(meta.sikte)}` : ""));
 }
 
 const ider = process.argv.slice(2);

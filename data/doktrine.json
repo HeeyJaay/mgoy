@@ -34,7 +34,10 @@
     "avstandsfeil_andel": 0.03,
     "sidefeil_m": 1.5,
     "meldt_avstandsfeil_andel": 0.06,
-    "neste_mål_maks_side_m": 30
+    "neste_mål_maks_side_m": 30,
+    "_skarpskytter_merknad": "HK417 med kikkert: skytteren legger seg mer presist på målet.",
+    "skarpskytter_avstandsfeil_andel": 0.01,
+    "skarpskytter_sidefeil_m": 0.3
   },
 
   "korreksjon": {
@@ -66,6 +69,13 @@
     "skudd_per_byge": [6, 9],
     "pause_s": [0.5, 0.9],
     "søk_side_m": 25
+  },
+
+  "skarpskytter": {
+    "_merknad": "HK417: ett siktet skudd på målmelding/korreksjon, en serie på 3–5 siktede skudd på «PÅ».",
+    "serie": [3, 5],
+    "mellom_s": [1.4, 2.4],
+    "sikte_s": [1.8, 2.8]
   },
 
   "virkning": {
@@ -112,6 +122,9 @@
     "gjenta": ["Gjentar.", "Samme sted."],
     "spør_korreksjon": ["Korrigering?", "Hvor er nedslagene?"],
     "tomt": ["Tomt! Lader om!", "Tomt – lader!"],
+    "magasin": ["Magasin!", "Bytter magasin!"],
+    "ikke_skarp": ["Enkeltskudd – kan ikke sveipe.", "Ikke med HK417."],
+    "ikke_pipe": ["Ingen pipebytte på HK417."],
     "snart_tom": ["Snart tom!", "Snart tom på bånd!"],
     "lad_om": ["Lader om!", "Nytt bånd!"],
     "spør_nedslag": ["Meld nedslag!", "Hvor treffer jeg?"],

@@ -1006,7 +1006,9 @@ function settVåpen(id, logg = true) {
   våpen.hylser = []; // hylser fra forrige våpen ryddes bort
   try { localStorage.setItem(VÅPEN_NØKKEL, id); } catch {}
   velg("#våpenvalg", id);
-  $("#våpeninfo").textContent = `${AKTIVT.kaliber} · ${AKTIVT.kadens} skudd/min · ${AKTIVT.v0} m/s`;
+  $("#våpeninfo").textContent = AKTIVT.skarpskytter
+    ? `Skarpskytter · ${AKTIVT.kaliber} · enkeltskudd, kikkert · ${AKTIVT.v0} m/s`
+    : `${AKTIVT.kaliber} · ${AKTIVT.kadens} skudd/min · ${AKTIVT.v0} m/s`;
   if (!modellbuffer.has(id)) modellbuffer.set(id, lastVåpenmodell(AKTIVT.modell));
   våpen.modell = null; // tegnet pipe til modellen er lastet
   modellbuffer.get(id).then((m) => { if (AKTIVT.id === id) { våpen.modell = m; tegnPåNytt(); } });
@@ -1016,7 +1018,7 @@ function settVåpen(id, logg = true) {
 for (const v of Object.values(VÅPEN)) {
   const b = knapp(v.navn, () => settVåpen(v.id));
   b.dataset.v = v.id;
-  b.title = `${v.kaliber}, ${v.kadens} skudd/min`;
+  b.title = v.skarpskytter ? `${v.kaliber}, skarpskytter (enkeltskudd, kikkert)` : `${v.kaliber}, ${v.kadens} skudd/min`;
   $("#våpenvalg").append(b);
 }
 
@@ -1046,10 +1048,53 @@ function skytRifle(ev) {
   oppdaterAmmo();
   tegnPåNytt();
 }
+// 3D-modell av HK416 med rødpunktsikte (tegnes bakfra med øyet bak siktet). Uten modell: 2D som før.
+let hk416 = null;
+lastVåpenmodell("assets/modeller/hk416/hk416").then((m) => { hk416 = m; if (m) m.påTekstur = tegnPåNytt; tegnPåNytt(); });
+const ØYE_BAK_SIKTE = 0.12; // m fra bakkant av rødpunktsiktet til øyet
+
+/** HK416 i 3D: siktets akse går gjennom øyet og ut mot punktet du sikter på (musa). */
+function tegnRifle3d(rf) {
+  const p = terreng.perspektiv, si = hk416.sikte;
+  const S = rf.sikte, b = { x: (S.x - vis.ox) / vis.s, y: (S.y - vis.oy) / vis.s };
+  const d = [(b.x - p.xC) / p.f, -(b.y - p.horisontY) / p.f, 1];
+  const k = rf.rekyl;
+  const az = Math.atan2(d[0], d[2]), el = Math.atan2(d[1], Math.hypot(d[0], d[2])) + k * 0.06; // rekylen løfter pipa
+  const ce = Math.cos(el), se = Math.sin(el), ca = Math.cos(az), sa = Math.sin(az);
+  const side = [ca, 0, -sa], opp = [-se * sa, ce, -se * ca], fram = [ce * sa, se, ce * ca];
+  // Øyet (kameraet) ligger ØYE_BAK_SIKTE bak siktet på siktets akse; rekylen dytter våpenet litt bakover
+  const øye = [0, p.kamerahøyde, 0], bak = ØYE_BAK_SIKTE - k * 0.025;
+  const lok = [si.x, si.y, si.zBak - bak];
+  const m = { x: øye[0] - (side[0] * lok[0] + opp[0] * lok[1] + fram[0] * lok[2]),
+    y: øye[1] - (side[1] * lok[0] + opp[1] * lok[1] + fram[1] * lok[2]),
+    z: øye[2] - (side[2] * lok[0] + opp[2] * lok[1] + fram[2] * lok[2]) };
+  hk416.tegn({ g, p, tilSkjerm, s: vis.s }, m, { az, el, rull: 0.04 }, { x: 0, y: 0 }, [], { nær: 0.03, gjennomsikt: 0.0158 });
+  // Rødpunktet ligger der siktets akse treffer – der du sikter
+  const D = tilSkjerm(b.x, b.y - k * p.f * 0.06);
+  const gl = g.createRadialGradient(D.x, D.y, 0, D.x, D.y, 8);
+  gl.addColorStop(0, "rgba(255,40,30,.9)"); gl.addColorStop(1, "rgba(255,0,0,0)");
+  g.fillStyle = gl; g.beginPath(); g.arc(D.x, D.y, 8, 0, Math.PI * 2); g.fill();
+  g.fillStyle = "#ff3a2a"; g.beginPath(); g.arc(D.x, D.y, 2, 0, Math.PI * 2); g.fill();
+  // Kort munningsflamme ved skudd
+  if (k > 0.6) {
+    const q = p.punkt(m.x, m.y, m.z);
+    if (q) {
+      const M = tilSkjerm(q.x, q.y), r = Math.max(6, p.f * vis.s / Math.max(0.2, m.z) * 0.05 * k);
+      g.save(); g.globalCompositeOperation = "lighter";
+      const f = g.createRadialGradient(M.x, M.y, 0, M.x, M.y, r);
+      f.addColorStop(0, "rgba(255,220,140,.7)"); f.addColorStop(1, "rgba(255,120,30,0)");
+      g.fillStyle = f; g.beginPath(); g.arc(M.x, M.y, r, 0, Math.PI * 2); g.fill();
+      g.restore();
+    }
+  }
+  merkelapp(rf.byttTil ? "HK416 · bytter magasin …" : `HK416 · ${rf.mag}/30`, 16, fit.h - 70, "left", 16);
+}
+
 /** Rifla sett bakfra over skulderen, med rødpunktsiktet der du sikter. */
 function tegnRifle() {
   const rf = tilstand.rifle;
   if (!rf.sikte) return;
+  if (hk416?.sikte) { tegnRifle3d(rf); return; }
   const U = Math.min(fit.b, fit.h), k = rf.rekyl;
   const S = { x: rf.sikte.x + k * U * 0.01, y: rf.sikte.y - k * U * 0.05 }; // rekylen løfter sikte og våpen
   const R = U * 0.085; // siktets ytre radius
@@ -1104,9 +1149,11 @@ function oppdaterAmmo() {
   const o = skytter?.opptatt;
   const varme = Math.round(våpen.varme()), g = våpen.pipeGrense, glør = våpen.glød() > 0;
   const pipe = o === "pipe" ? "bytter pipe …" : glør ? `${varme} – GLØDER!` : varme >= g.varsel ? `${varme} – varm` : `${varme}`;
-  const tekst = (o === "lader" ? `Ammunisjon: lader om …` : `Ammunisjon: ${våpen.igjen}/${AKTIVT.ammunisjon}`) + ` · Pipe: ${pipe}`;
+  const tekst = AKTIVT.magasin
+    ? (o === "lader" ? "Magasin: bytter …" : `Magasin: ${våpen.igjen}/${AKTIVT.ammunisjon}`)
+    : (o === "lader" ? `Ammunisjon: lader om …` : `Ammunisjon: ${våpen.igjen}/${AKTIVT.ammunisjon}`) + ` · Pipe: ${pipe}`;
   if (el.textContent !== tekst) el.textContent = tekst;
-  el.classList.toggle("adv", !!o || våpen.igjen <= 40 || varme >= g.varsel);
+  el.classList.toggle("adv", !!o || våpen.igjen <= (AKTIVT.magasin ? 5 : 40) || (!!AKTIVT.pipe && varme >= g.varsel));
 }
 
 // ---------------------------------------------------------------- grunnpunkter
