@@ -138,6 +138,11 @@ body { display: flex; flex-direction: column; }
 #gp-valg .knapp .avst { display: block; font-size: 12px; font-weight: 500; opacity: .75; }
 .gp-nytt > input { flex: 2; }
 .liten-info { font-size: 14px; color: #555; }
+.ammopanel { display: flex; flex-direction: column; gap: 6px; }
+.ammopanel[hidden] { display: none; }
+.ammovalg { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.ammovalg .knapp { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 2px; font-size: 13px; min-height: 0; }
+.ammovalg canvas { width: 100%; height: 30px; display: block; }
 .forklaring { font-weight: 400; text-transform: none; color: #666; }
 .gp-liste li small { color: #666; font-size: 13px; }
 .gp-liste .knapp.aktiv { background: var(--primær); color: #000; }

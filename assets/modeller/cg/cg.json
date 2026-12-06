@@ -1,0 +1,40 @@
+{
+  "kilde": "CarlGustafM2.obj",
+  "enhet": "m",
+  "hjørner": 22449,
+  "trekanter": 28476,
+  "buffere": {
+    "posisjon": {
+      "type": "Float32Array",
+      "offset": 0,
+      "lengde": 67347
+    },
+    "normal": {
+      "type": "Int16Array",
+      "offset": 269388,
+      "lengde": 67347
+    },
+    "materiale": {
+      "type": "Uint8Array",
+      "offset": 404084,
+      "lengde": 22449
+    },
+    "indeks": {
+      "type": "Uint16Array",
+      "offset": 426536,
+      "lengde": 85428
+    },
+    "uv": {
+      "type": "Float32Array",
+      "offset": 597392,
+      "lengde": 44898
+    }
+  },
+  "tekstur": "cg.png",
+  "sikte": {
+    "x": -0.0841,
+    "y": 0.0505,
+    "zBak": -0.3877,
+    "zFram": -0.113
+  }
+}

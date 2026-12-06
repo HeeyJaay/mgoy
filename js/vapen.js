@@ -4,6 +4,7 @@
 // gjennom kalibreringens perspektivmodell, så pipe, kulebane og nedslag henger sammen.
 import { AKTIVT as V, simuler, posVed, løsElevasjon, gauss } from "./ballistikk.js";
 import { lagPatronmesher } from "./patroner.js";
+import { effektVarighet, tegnGranatIFlukt, tegnGranatNedslag } from "./granater.js";
 import { Kjede } from "./belte.js";
 
 const patronmesher = new Map(); // kaliber/båndtype -> mesher (lages én gang)
@@ -138,15 +139,21 @@ export class Vapen {
       drift += gauss() * 0.3e-3;
       const a = az + sveipAz(i) + drift + gauss() * V.spredning.side;
       const e = el + i * V.klatring + gauss() * V.spredning.høyde;
-      const bane = simuler(m, { x: V.v0 * Math.cos(e) * Math.sin(a), y: V.v0 * Math.sin(e), z: V.v0 * Math.cos(e) * Math.cos(a) });
+      const bane = simuler(m, { x: V.v0 * Math.cos(e) * Math.sin(a), y: V.v0 * Math.sin(e), z: V.v0 * Math.cos(e) * Math.cos(a) }, V.ammo ? { tMaks: 12 } : {});
       // Patronnummeret i båndet (samme nummerering som båndet tegnes med): hver tredje er sporlys
       this.teller++;
       const sporlys = V.sporlys !== false && (førsteNr + i) % 3 === 0;
       const s = { tStart: nå + forsink + i * intervall, bane, sporlys, frø: Math.random(), rikosjett: null };
-      if (bane.treff) s.sprut = lagSprut(bane.treff, materialeFraFarge(this.underlag(bane.treff.x, bane.treff.z)), s.frø);
-      if (sporlys && bane.treff && Math.random() < 0.4) s.rikosjett = lagRikosjett(bane.treff);
-      s.slutt = s.tStart + Math.max((bane.treff?.t ?? bane.punkter.at(-1).t) * 1000 + STØV_MS, RØYK_MS)
-        + (s.rikosjett ? s.rikosjett.punkter.at(-1).t * 1000 : 0);
+      if (V.ammo) {
+        // Granat (Carl Gustaf): egen effekt og virkning i et område rundt nedslaget
+        s.ammo = V.ammo; s.virkning = V.ammo.virkning;
+        s.slutt = s.tStart + (bane.treff?.t ?? bane.punkter.at(-1).t) * 1000 + effektVarighet(V.ammo.effekt);
+      } else {
+        if (bane.treff) s.sprut = lagSprut(bane.treff, materialeFraFarge(this.underlag(bane.treff.x, bane.treff.z)), s.frø);
+        if (sporlys && bane.treff && Math.random() < 0.4) s.rikosjett = lagRikosjett(bane.treff);
+        s.slutt = s.tStart + Math.max((bane.treff?.t ?? bane.punkter.at(-1).t) * 1000 + STØV_MS, RØYK_MS)
+          + (s.rikosjett ? s.rikosjett.punkter.at(-1).t * 1000 : 0);
+      }
       this.skudd.push(s);
       this.lyd?.skudd((forsink + i * intervall) / 1000, V.lyd);
     }
@@ -405,6 +412,7 @@ export class Vapen {
 
   /** Kast ut hylse og lenke for et skudd (verdenskoordinater, analytisk kastebane). */
   kastUt(m, t) {
+    if (!V.utkast) return; // (Carl Gustaf: hylsen blir sittende til våpenet lades)
     const R = this.ramme(m), u = V.utkast, pt = V.patron;
     const r = (a, b) => a + Math.random() * (b - a);
     const bakke = m.y - BAKKE_UNDER_LØP;
@@ -490,6 +498,11 @@ export class Vapen {
     for (const sk of this.skudd) {
       const t = sk.bane.treff;
       if (t && sk.sprut) tegnNedslag(g, proj, pxm, t, sk.sprut, nå - (sk.tStart + t.t * 1000));
+      if (sk.ammo) {
+        // Granat: prosjektilet i lufta, så nedslaget (eksplosjon, røykteppe eller lysgranat)
+        tegnGranatIFlukt(g, proj, pxm, sk, posVed, (nå - sk.tStart) / 1000);
+        if (t) tegnGranatNedslag(g, proj, pxm, t, sk, nå - (sk.tStart + t.t * 1000));
+      }
     }
     g.save();
     g.globalCompositeOperation = "lighter";
@@ -668,6 +681,32 @@ export class Vapen {
     // Gresstue/kant i forgrunnen som våpenet står på (skjuler bipodføttene)
     tegnForgrunn(g, proj(...P(-0.13, -0.24, 0)), v);
 
+    // Rekylfritt våpen: kraftig bakblast bak røret (støv og røyk) og blink ved munning og venturi
+    if (V.rekylfri) {
+      for (const sk of mgSkudd) {
+        const a = (nå - sk.tStart) / 1000;
+        if (a < 0 || a > 3) continue;
+        for (let j = 0; j < 8; j++) {
+          const u = -1.2 - j * 0.45 - a * 0.6, spre = (0.2 + j * 0.15) * (0.4 + a), side = ((sk.frø * 9 + j * 0.37) % 1 - 0.5) * spre * 2;
+          const [x, , z] = P(u, 0, side), q = proj(x, m.y - 0.3 + a * 0.5 + j * 0.05, z);
+          if (!q || z < 0.6) continue; // det meste av bakblasten er bak kameraet – tegn bare det som synes
+          g.fillStyle = `rgba(${150 + j * 6},${135 + j * 6},${110 + j * 5},${0.28 * Math.pow(1 - a / 3, 1.4)})`;
+          g.beginPath(); g.arc(q.x, q.y, Math.min(140, Math.max(4, (0.3 + j * 0.15) * (0.5 + a) * pxm(z))), 0, Math.PI * 2); g.fill();
+        }
+        if (a < 0.08) {
+          const bak = P(-1.14), qb = proj(...bak);
+          if (qb && bak[2] > 0.15) {
+            g.save(); g.globalCompositeOperation = "lighter";
+            const r = Math.max(10, 0.6 * pxm(bak[2]) * (1 - a / 0.08));
+            const gr = g.createRadialGradient(qb.x, qb.y, 0, qb.x, qb.y, r);
+            gr.addColorStop(0, "rgba(255,230,170,.9)"); gr.addColorStop(1, "rgba(255,120,30,0)");
+            g.fillStyle = gr; g.beginPath(); g.arc(qb.x, qb.y, r, 0, Math.PI * 2); g.fill();
+            g.restore();
+          }
+        }
+      }
+    }
+
     // Munningsdrag: trykkbølgen virvler opp støv og gress fra bakken foran munningen
     const bakkeY = m.y - 0.33; // bakken der tobeinsstøtta står
     for (const sk of mgSkudd) {
@@ -685,7 +724,7 @@ export class Vapen {
     // ligger på våpenets bortside og tegnes før våpenet, nedover etter.
     this.modell?.settPatronmesher(mesherFor(V.patron, V.bånd));
     const i3d = !!this.modell?.kanTegnePatroner;
-    const hylserFørst = V.utkast.retning === "høyre";
+    const hylserFørst = V.utkast?.retning === "høyre";
     if (!i3d && hylserFørst) tegnHylser(g, proj, pxm, this.hylser, nå);
     if (this.modell) {
       // Ekte 3D-modell (assets/modeller) – samme perspektiv, samme rekyl

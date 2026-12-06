@@ -75,6 +75,7 @@ export function kommandoTilTekst(k, doktrine) {
     case "skyt": return "Begynn å skyt!";
     case "gjenta": return "Gjenta byge!";
     case "lad_om": return "Lad om!";
+    case "ammo": return `Ammunisjon: ${k.ammo}!`;
     case "pipebytte": return "Klar for pipebytte!";
     case "så_i_lendet": return `Så i lendet! (peker ${Math.round(k.vinkel * 180 / Math.PI)}°${k.avstand ? `, ca. ${Math.round(k.avstand / 10) * 10} m` : ""})`;
     case "grunnpunkt": return `${k.navn}!`;

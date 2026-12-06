@@ -15,6 +15,7 @@
     "gjenta":     { "felt": [], "beskrivelse": "Gjenta byge på samme sted" },
     "lad_om":     { "felt": [], "beskrivelse": "Lad om – skytteren bytter til nytt bånd/ny kasse" },
     "pipebytte":  { "felt": [], "beskrivelse": "Nr. 2 melder klar for pipebytte" },
+    "ammo":       { "felt": ["ammo"], "beskrivelse": "Carl Gustaf: velg ammunisjon (lades neste gang)" },
     "så_i_lendet": { "felt": ["vinkel"], "beskrivelse": "Nr. 2 peker med flat hånd i retningen han ser" },
     "grunnpunkt": { "felt": ["navn", "x", "z"], "beskrivelse": "Nr. 2 viser til et grunnpunkt" },
     "gp_mål":     { "felt": ["grunnpunkt", "klokke", "avstand", "hva"], "beskrivelse": "Målangivelse fra grunnpunkt: klokkeretning og avstand fra grunnpunktet" }
@@ -123,6 +124,9 @@
     "spør_korreksjon": ["Korrigering?", "Hvor er nedslagene?"],
     "tomt": ["Tomt! Lader om!", "Tomt – lader!"],
     "magasin": ["Magasin!", "Bytter magasin!"],
+    "ladd": ["Ladd!", "Lad!"],
+    "ammo_bytte": ["Lader om – {ammo}!", "{ammo} – lader om!"],
+    "ammo_neste": ["{ammo} neste.", "Neste: {ammo}."],
     "ikke_skarp": ["Enkeltskudd – kan ikke sveipe.", "Ikke med HK417."],
     "ikke_pipe": ["Ingen pipebytte på HK417."],
     "snart_tom": ["Snart tom!", "Snart tom på bånd!"],

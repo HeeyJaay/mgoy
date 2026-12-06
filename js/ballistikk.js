@@ -89,12 +89,34 @@ VÅPEN.hk417 = {
   ammunisjon: 20, omlading_s: [3, 4],
 };
 
+// Carl Gustaf M2 (84 mm, rekylfri): ett skudd, så lader nr. 2. Ballistikken følger valgt ammunisjon
+// (granater.js: AMMO) – velgAmmo() setter v0 og luftmotstand.
+VÅPEN.cg = {
+  id: "cg", navn: "Carl Gustaf", kaliber: "84 mm", modell: "assets/modeller/cg/cg",
+  rekylfri: true, enkeltskudd: true, magasin: true, ammovalg: true,
+  presisjon: { avstand: 0.02, side_m: 1.0 },
+  v0: 240, luftmotstand: 0.0005,
+  kadens: 60, sporlys: false, sporlysBrenner: 0,
+  spredning: { side: 1.2e-3, høyde: 1.2e-3 }, klatring: 0,
+  flamme: { lengde: 3.5, tunger: [0, 0] }, // stor munningsflamme
+  lyd: 0.55,
+  patron: { type: "7.62", lengde: 0.071, diameter: 0.012, hylse: 0.051, deling: 0.0127 }, // (brukes ikke)
+  mating: null, utkast: null, bånd: null, lenker: null,
+  ammunisjon: 1, omlading_s: [4, 6], // nr. 2 lader
+};
+
 /** Våpenet skytteren har nå. Endres med velgVåpen(); samme objekt hele tiden, så importen er «levende». */
 export const AKTIVT = { ...VÅPEN.mg3 };
 export function velgVåpen(id) {
   if (!VÅPEN[id]) return AKTIVT;
   for (const k of Object.keys(AKTIVT)) delete AKTIVT[k];
   return Object.assign(AKTIVT, VÅPEN[id]);
+}
+
+/** Velg ammunisjon (Carl Gustaf): prosjektilets fart og luftmotstand følger typen. */
+export function velgAmmo(ammo) {
+  if (!ammo) return AKTIVT;
+  return Object.assign(AKTIVT, { ammo, v0: ammo.v0, luftmotstand: ammo.luftmotstand });
 }
 
 const G = 9.81;

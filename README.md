@@ -27,6 +27,7 @@ og åpne http://localhost:8080.
 | `js/ballistikk.js` | Kulebane for 7,62 mm (luftmotstand + tyngde), elevasjonsløser |
 | `js/vapen.js` | Salver, sporlys (hvert 3. skudd), nedslag, rikosjetter, MG-pipe og munningsflamme |
 | `js/grunnpunkter.js` | Grunnpunkter per terrengbilde, plassert i bildet og/eller i skissen (kart ovenfra); editor under Kalibrer ④, målangivelse fra grunnpunkt i Øv |
+| `js/granater.js` | 84 mm-ammunisjon til Carl Gustaf: typer, virkning og effekter (eksplosjon, røykteppe, lysgranat) |
 | `js/modell3d.js` | 3D-modell av våpenet (WebGL) i samme perspektiv som scenen; faller tilbake til tegnet pipe |
 | `js/lyd.js` | Syntetisk skuddlyd med terrengekko (Web Audio, ingen lydfiler) |
 | `js/fiender.js` | Animerte fiendtlige soldater: kommer opp fra en tegnet startlinje, rykker fram i byks, skyter tilbake, faller ved treff |
@@ -37,7 +38,7 @@ og åpne http://localhost:8080.
 | `data/scenarioer/*.json` | Øvelser som hendelseskjeder |
 | `tools/serve.mjs` | Lokal utviklingsserver (+ API for forbedringsforslag) |
 | `tools/obj-til-modell.mjs` | Gjør om OBJ-modellene (MG42, M240B, M249) til `assets/modeller/…/*.json + *.bin`: `node tools/obj-til-modell.mjs alle` |
-| `assets/modeller/` | Våpenmodeller (kjøpt, med rettigheter): `mg42/` (brukes for MG3), `m240/`, `m249/`, `hk416/` (nr. 2, med rødpunktsikte fra `optikk/` og tekstur), `hk417/` (skarpskytter, med kikkert og demper). `kilde/` har original-OBJ; for M240/M249 og HK416-teksturen (TGA) ligger kildene bare lokalt (for store for git) |
+| `assets/modeller/` | Våpenmodeller (kjøpt, med rettigheter): `mg42/` (brukes for MG3), `m240/`, `m249/`, `hk416/` (nr. 2, med rødpunktsikte fra `optikk/` og tekstur), `hk417/` (skarpskytter, med kikkert og demper), `cg/` (Carl Gustaf M2 og 84 mm-ammunisjon). `kilde/` har original-OBJ; for M240/M249 og HK416-teksturen (TGA) ligger kildene bare lokalt (for store for git) |
 
 ## Kommandobuss
 

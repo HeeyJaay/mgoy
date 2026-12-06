@@ -9,7 +9,8 @@ import { startForbedringer } from "./forbedringer.js";
 import { Fiender, tegnStartlinje } from "./fiender.js";
 import { lastVåpenmodell } from "./modell3d.js";
 import { Grunnpunkter } from "./grunnpunkter.js";
-import { VÅPEN, AKTIVT, velgVåpen } from "./ballistikk.js";
+import { VÅPEN, AKTIVT, velgVåpen, velgAmmo } from "./ballistikk.js";
+import { AMMO } from "./granater.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -1003,12 +1004,17 @@ function settVåpen(id, logg = true) {
   if (!VÅPEN[id]) id = "mg3";
   skytter?.stoppIld();
   velgVåpen(id);
+  if (AKTIVT.ammovalg) velgAmmo(AMMO[ammoValgt] ?? AMMO.heat751);
+  $("#ammopanel").hidden = !AKTIVT.ammovalg;
+  if (AKTIVT.ammovalg) visAmmovalg();
   våpen.hylser = []; // hylser fra forrige våpen ryddes bort
   try { localStorage.setItem(VÅPEN_NØKKEL, id); } catch {}
   velg("#våpenvalg", id);
-  $("#våpeninfo").textContent = AKTIVT.skarpskytter
-    ? `Skarpskytter · ${AKTIVT.kaliber} · enkeltskudd, kikkert · ${AKTIVT.v0} m/s`
-    : `${AKTIVT.kaliber} · ${AKTIVT.kadens} skudd/min · ${AKTIVT.v0} m/s`;
+  $("#våpeninfo").textContent = AKTIVT.ammovalg
+    ? `Rekylfri · ${AKTIVT.kaliber} · ett skudd, nr. 2 lader`
+    : AKTIVT.skarpskytter
+      ? `Skarpskytter · ${AKTIVT.kaliber} · enkeltskudd, kikkert · ${AKTIVT.v0} m/s`
+      : `${AKTIVT.kaliber} · ${AKTIVT.kadens} skudd/min · ${AKTIVT.v0} m/s`;
   if (!modellbuffer.has(id)) modellbuffer.set(id, lastVåpenmodell(AKTIVT.modell));
   våpen.modell = null; // tegnet pipe til modellen er lastet
   modellbuffer.get(id).then((m) => { if (AKTIVT.id === id) { våpen.modell = m; tegnPåNytt(); } });
@@ -1018,8 +1024,52 @@ function settVåpen(id, logg = true) {
 for (const v of Object.values(VÅPEN)) {
   const b = knapp(v.navn, () => settVåpen(v.id));
   b.dataset.v = v.id;
-  b.title = v.skarpskytter ? `${v.kaliber}, skarpskytter (enkeltskudd, kikkert)` : `${v.kaliber}, ${v.kadens} skudd/min`;
+  b.title = v.ammovalg ? `${v.kaliber} rekylfri, velg ammunisjon` : v.skarpskytter ? `${v.kaliber}, skarpskytter (enkeltskudd, kikkert)` : `${v.kaliber}, ${v.kadens} skudd/min`;
   $("#våpenvalg").append(b);
+}
+
+// ---------------------------------------------------------------- ammovalg (Carl Gustaf)
+// Knapper med et bilde av hver granattype (tegnet fra 3D-modellen én gang). Valget lades neste gang;
+// er våpenet ladd med en annen type, lader nr. 2 om med en gang.
+const AMMO_NØKKEL = "mgoy.ammo";
+let ammoValgt = "heat751";
+try { ammoValgt = localStorage.getItem(AMMO_NØKKEL) ?? "heat751"; } catch {}
+for (const a of Object.values(AMMO)) {
+  const b = knapp("", () => {
+    ammoValgt = a.id;
+    try { localStorage.setItem(AMMO_NØKKEL, a.id); } catch {}
+    visAmmovalg();
+    buss.send({ type: "ammo", ammo: a.id });
+  });
+  b.dataset.v = a.id;
+  b.title = `${a.navn}: ${a.beskrivelse}`;
+  const lerretA = document.createElement("canvas");
+  const tekst = document.createElement("span"); tekst.textContent = a.kort;
+  b.append(lerretA, tekst);
+  $("#ammovalg").append(b);
+  tegnAmmoBilde(a, lerretA);
+}
+function visAmmovalg() {
+  velg("#ammovalg", ammoValgt);
+  const a = AMMO[ammoValgt];
+  $("#ammoinfo").textContent = a ? `${a.navn} – ${a.beskrivelse}` : "";
+}
+/** Tegn granaten sett fra siden i et lite lerret (egen WebGL-kontekst som gis fra seg etterpå). */
+async function tegnAmmoBilde(a, lerretA) {
+  const m = await lastVåpenmodell(a.modell);
+  if (!m) return;
+  const tegn = () => {
+    const dpr = window.devicePixelRatio || 1, W = 90, H = 30;
+    lerretA.width = W * dpr; lerretA.height = H * dpr;
+    const c = lerretA.getContext("2d");
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // Liten «kamera»-modell: granaten på tvers, spissen mot høyre
+    const lengde = 0.72, f = W * 1.05;
+    const p = { xC: W / 2, horisontY: H / 2, f, kamerahøyde: 0 };
+    m.tegn({ g: c, p, tilSkjerm: (x, y) => ({ x, y }), s: 1 }, { x: lengde / 2, y: 0, z: 1.1 }, { az: Math.PI / 2, el: 0 }, { x: 0, y: 0 }, [], { nær: 0.3 });
+    m.gl.getExtension("WEBGL_lose_context")?.loseContext();
+  };
+  m.påTekstur = tegn;
 }
 
 // ---------------------------------------------------------------- HK416 (nr. 2 dekker)
@@ -1052,6 +1102,7 @@ function skytRifle(ev) {
 let hk416 = null;
 lastVåpenmodell("assets/modeller/hk416/hk416").then((m) => { hk416 = m; if (m) m.påTekstur = tegnPåNytt; tegnPåNytt(); });
 const ØYE_BAK_SIKTE = 0.12; // m fra bakkant av rødpunktsiktet til øyet
+const KANT = 0.04;          // rad – rifla holdes litt vridd
 
 /** HK416 i 3D: siktets akse går gjennom øyet og ut mot punktet du sikter på (musa). */
 function tegnRifle3d(rf) {
@@ -1061,14 +1112,19 @@ function tegnRifle3d(rf) {
   const k = rf.rekyl;
   const az = Math.atan2(d[0], d[2]), el = Math.atan2(d[1], Math.hypot(d[0], d[2])) + k * 0.06; // rekylen løfter pipa
   const ce = Math.cos(el), se = Math.sin(el), ca = Math.cos(az), sa = Math.sin(az);
-  const side = [ca, 0, -sa], opp = [-se * sa, ce, -se * ca], fram = [ce * sa, se, ce * ca];
+  const fram = [ce * sa, se, ce * ca];
+  // Rifla holdes med litt kant: samme vridning som modellen tegnes med, så siktets akse går gjennom øyet
+  const s0 = [ca, 0, -sa], o0 = [-se * sa, ce, -se * ca], cr = Math.cos(KANT), sr = Math.sin(KANT);
+  const side = s0.map((x, i) => x * cr + o0[i] * sr), opp = o0.map((x, i) => -s0[i] * sr + x * cr);
   // Øyet (kameraet) ligger ØYE_BAK_SIKTE bak siktet på siktets akse; rekylen dytter våpenet litt bakover
   const øye = [0, p.kamerahøyde, 0], bak = ØYE_BAK_SIKTE - k * 0.025;
   const lok = [si.x, si.y, si.zBak - bak];
   const m = { x: øye[0] - (side[0] * lok[0] + opp[0] * lok[1] + fram[0] * lok[2]),
     y: øye[1] - (side[1] * lok[0] + opp[1] * lok[1] + fram[1] * lok[2]),
     z: øye[2] - (side[2] * lok[0] + opp[2] * lok[1] + fram[2] * lok[2]) };
-  hk416.tegn({ g, p, tilSkjerm, s: vis.s }, m, { az, el, rull: 0.04 }, { x: 0, y: 0 }, [], { nær: 0.03, gjennomsikt: 0.0158 });
+  // Linser og ringer inne i røret er fjernet i modellen; i tillegg skjæres en ren, rund åpning
+  // (r = 1,86 cm) så den kantete innsiden av huset ikke synes
+  hk416.tegn({ g, p, tilSkjerm, s: vis.s }, m, { az, el, rull: KANT }, { x: 0, y: 0 }, [], { nær: 0.03, gjennomsikt: 0.0186 });
   // Rødpunktet ligger der siktets akse treffer – der du sikter
   const D = tilSkjerm(b.x, b.y - k * p.f * 0.06);
   const gl = g.createRadialGradient(D.x, D.y, 0, D.x, D.y, 8);
@@ -1149,7 +1205,9 @@ function oppdaterAmmo() {
   const o = skytter?.opptatt;
   const varme = Math.round(våpen.varme()), g = våpen.pipeGrense, glør = våpen.glød() > 0;
   const pipe = o === "pipe" ? "bytter pipe …" : glør ? `${varme} – GLØDER!` : varme >= g.varsel ? `${varme} – varm` : `${varme}`;
-  const tekst = AKTIVT.magasin
+  const tekst = AKTIVT.ammovalg
+    ? (o === "lader" ? "Nr. 2 lader …" : våpen.igjen > 0 ? `Ladd: ${AKTIVT.ammo?.navn ?? "–"}` : "Ikke ladd")
+    : AKTIVT.magasin
     ? (o === "lader" ? "Magasin: bytter …" : `Magasin: ${våpen.igjen}/${AKTIVT.ammunisjon}`)
     : (o === "lader" ? `Ammunisjon: lader om …` : `Ammunisjon: ${våpen.igjen}/${AKTIVT.ammunisjon}`) + ` · Pipe: ${pipe}`;
   if (el.textContent !== tekst) el.textContent = tekst;

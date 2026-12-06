@@ -32,11 +32,15 @@
 //                  ved 400–500, og ved 500–600 roper han «PIPEBYTTE!» og bytter selv.
 //   Skarpskytter (HK417): ett siktet skudd per målmelding/korreksjon/gjenta, en serie på 3–5 siktede
 //                  skudd på «PÅ», mer presis på målet, magasinbytte («Magasin!») uten at nr. 2 må dekke.
+//   Carl Gustaf: ett skudd per kommando (serie på 2–3 på «PÅ», med lading imellom). Etter hvert skudd
+//                  roper han «Ladd!» og nr. 2 lader (4–6 s). ammo: valgt type lades neste gang – er
+//                  våpenet ladd med en annen type, lader han om med en gang.
 //   stans/fare  -> stanser ilden
 //
 // Ser skytteren virkelige mål (fiender), legger han seg på målet nærmest meldt retning og avstand
 // med liten feil, så første salve kommer nær målet. Faller målet han skyter på, stanser han selv.
-import { gauss, løsElevasjon, rekkevidde, AKTIVT } from "./ballistikk.js";
+import { gauss, løsElevasjon, rekkevidde, AKTIVT, velgAmmo } from "./ballistikk.js";
+import { AMMO } from "./granater.js";
 
 const MIN_AVSTAND = 30, MAKS_AVSTAND = 2000;
 
@@ -71,6 +75,7 @@ export class Skytter {
     if (!post.gyldig) return;
     this.avbrytVenting();
     this.venteganger = 0;
+    if (k.type !== "ammo") this.fortsettSerie = false;
     if (this.opptatt && ILDKOMMANDOER.has(k.type)) {
       // Kan ikke skyte mens han lader – men tar imot målet så han er klar
       if (k.type === "målmelding") {
@@ -134,14 +139,15 @@ export class Skytter {
         this.stoppIld();
         this.tilstand = "virkning";
         this.virkningssalver = 0;
-        const [b0, b1] = AKTIVT.skarpskytter ? this.doktrine.skarpskytter.serie : this.doktrine.virkning.byger;
+        const [b0, b1] = AKTIVT.enkeltskudd ? [2, 3] : AKTIVT.skarpskytter ? this.doktrine.skarpskytter.serie : this.doktrine.virkning.byger;
+        this.fortsettSerie = false;
         this.virkningMaks = b0 + Math.floor(Math.random() * (b1 - b0 + 1));
         this.svar("på", rand(300, 500));
         this.etter(rand(500, 800), () => this.salve());
         break;
       }
       case "sveip": {
-        if (AKTIVT.skarpskytter) { this.svar("ikke_skarp", rand(300, 500)); break; }
+        if (AKTIVT.skarpskytter || AKTIVT.enkeltskudd) { this.svar("ikke_skarp", rand(300, 500)); break; }
         if (!this.sikte) { this.svar("målmelding_ikke_sett", rand(400, 700)); return; }
         this.stoppIld();
         this.tilstand = "har_mål";
@@ -204,6 +210,9 @@ export class Skytter {
         if (this.opptatt) { this.svar(this.opptatt === "pipe" ? "opptatt_pipe" : "lader", rand(300, 500)); break; }
         this.ladOm(AKTIVT.magasin ? "magasin" : "lad_om");
         break;
+      case "ammo":
+        this.byttAmmo(k.ammo);
+        break;
       case "pipebytte":
         if (!AKTIVT.pipe) { this.svar("ikke_pipe", rand(300, 500)); break; }
         if (this.opptatt) { this.svar(this.opptatt === "pipe" ? "opptatt_pipe" : "lader", rand(300, 500)); break; }
@@ -225,12 +234,18 @@ export class Skytter {
     if (!this.sikte || !this.våpen) return;
     const { avstand, vinkel } = this.sikte;
     const virkning = this.tilstand === "virkning";
-    const skarp = !!AKTIVT.skarpskytter, sk = this.doktrine.skarpskytter;
+    const skarp = !!(AKTIVT.skarpskytter || AKTIVT.enkeltskudd), sk = this.doktrine.skarpskytter;
     const antall = skarp ? 1 : Math.round(rand(...(virkning ? VIRKNING_SKUDD : INNSKYTING_SKUDD)));
-    // Skarpskytteren sikter midt på målet (lavere når det ligger); MG-en legger ilden på bakken
-    const sikteHøyde = skarp ? (this.mål ? Math.min(1, Math.max(0.12, this.mål.treffhøyde * 0.55)) : 0.5) : 0;
+    // Skarpskytteren sikter midt på målet (lavere når det ligger); MG-en legger ilden på bakken.
+    // Carl Gustaf: etter ammunisjonen (HEAT/HEDP mot målet, HE/røyk/lys på bakken ved målet).
+    const midt = this.mål ? Math.min(1, Math.max(0.12, this.mål.treffhøyde * 0.55)) : 0.5;
+    const sikteHøyde = AKTIVT.ammo ? (AKTIVT.ammo.sikteHøyde ? midt : 0) : skarp ? midt : 0;
     this.våpen.salve({ x: avstand * Math.sin(vinkel), z: avstand * Math.cos(vinkel) }, antall, { sikteHøyde });
-    if (virkning && ++this.virkningssalver < this.virkningMaks) {
+    if (virkning && AKTIVT.enkeltskudd && this.virkningssalver + 1 < this.virkningMaks) {
+      // Carl Gustaf: neste skudd i serien når nr. 2 har ladd (se ferdig())
+      this.virkningssalver++;
+      this.fortsettSerie = true;
+    } else if (virkning && ++this.virkningssalver < this.virkningMaks) {
       this.etter(skarp ? rand(...sk.mellom_s) * 1000 : rand(1800, 2800), () => this.salve());
     } else if (virkning) {
       // Ferdig med bygene: vent på melding, og be om nedslag hvis den ikke kommer
@@ -342,8 +357,9 @@ export class Skytter {
     const mm = this.doktrine.målmelding, skarp = !!AKTIVT.skarpskytter;
     const d = soldat.avstand;
     this.mål = soldat;
-    const fa = skarp ? mm.skarpskytter_avstandsfeil_andel ?? 0.01 : mm.avstandsfeil_andel ?? 0.03;
-    const fs = skarp ? mm.skarpskytter_sidefeil_m ?? 0.3 : mm.sidefeil_m ?? 1.5;
+    let fa = skarp ? mm.skarpskytter_avstandsfeil_andel ?? 0.01 : mm.avstandsfeil_andel ?? 0.03;
+    let fs = skarp ? mm.skarpskytter_sidefeil_m ?? 0.3 : mm.sidefeil_m ?? 1.5;
+    if (AKTIVT.presisjon) { fa = AKTIVT.presisjon.avstand; fs = AKTIVT.presisjon.side_m; }
     this.sikte = {
       avstand: Math.max(30, d * (1 + gauss() * fa)),
       vinkel: Math.atan2(soldat.x, soldat.z) + gauss() * fs / d,
@@ -415,7 +431,7 @@ export class Skytter {
   get lader() { return !!this.opptatt; }
 
   /** Båndet/kassen er tom: stans, lad om og meld klar. */
-  tomt() { this.ladOm(AKTIVT.magasin ? "magasin" : "tomt"); }
+  tomt() { this.ladOm(AKTIVT.ammovalg ? "ladd" : AKTIVT.magasin ? "magasin" : "tomt"); }
 
   /** Lad om (tomt, eller på kommando «Lad om!»). */
   ladOm(frase = "lad_om") {
@@ -451,6 +467,28 @@ export class Skytter {
     this.tilstand = this.sikte ? "har_mål" : "klar";
     if (!AKTIVT.magasin) this.påLading(false);
     this.svar("klar", 0);
+    // Carl Gustaf på «PÅ»: neste skudd i serien når våpenet er ladd
+    if (this.fortsettSerie && this.sikte) {
+      this.fortsettSerie = false;
+      this.tilstand = "virkning";
+      this.etter(rand(900, 1500), () => this.salve());
+    }
+  }
+
+  /** Carl Gustaf: velg ammunisjon. Er våpenet ladd med en annen type, lades det om nå. */
+  byttAmmo(id) {
+    const ammo = AMMO[id];
+    if (!ammo || !AKTIVT.ammovalg) return;
+    const ladd = this.våpen?.igjen > 0 && !this.opptatt;
+    const forrige = AKTIVT.ammo?.id;
+    velgAmmo(ammo);
+    if (ladd && forrige && forrige !== id) {
+      this.stoppIld();
+      this.opptatt = "lader";
+      this.svar("ammo_bytte", rand(200, 400), { ammo: ammo.kort });
+      clearTimeout(this.ladeTimer);
+      this.ladeTimer = setTimeout(() => { this.våpen?.ladOm(); this.ferdig(); }, rand(...(AKTIVT.omlading_s ?? [4, 6])) * 1000);
+    } else if (forrige !== id) this.svar("ammo_neste", rand(200, 400), { ammo: ammo.kort });
   }
 
   stoppIld() {
@@ -461,10 +499,10 @@ export class Skytter {
     if (this.tilstand === "virkning") this.tilstand = "har_mål";
   }
 
-  svar(nøkkel, forsinkelse) {
+  svar(nøkkel, forsinkelse, flett = {}) {
     const liste = this.doktrine.svarfraser[nøkkel] ?? [];
     if (!liste.length) return;
-    const tekst = liste[Math.floor(Math.random() * liste.length)];
+    const tekst = liste[Math.floor(Math.random() * liste.length)].replace(/\{(\w+)\}/g, (_, k) => flett[k] ?? "");
     setTimeout(() => this.påSvar(tekst, this.tilstand), forsinkelse);
   }
 

@@ -75,7 +75,7 @@ void main() {
   else if (vMat < 3.5) { farge = vec3(0.40, 0.19, 0.10); styrke = 0.7; eksp = 30.0; glansFarge = vec3(1.0, 0.72, 0.52); metall = 0.3; }
   else if (vMat < 4.5) { farge = vec3(0.55, 0.06, 0.04); styrke = 0.3; eksp = 20.0; }
   else if (vMat < 5.5) { farge = vec3(0.10, 0.10, 0.095); styrke = 0.35; eksp = 30.0; }
-  else if (vMat < 6.5) { farge = pow(texture2D(uTekstur, vUV).rgb, vec3(1.6)) * 0.55; styrke = 0.3; eksp = 30.0; }
+  else if (vMat < 6.5) { farge = pow(texture2D(uTekstur, vUV).rgb, vec3(1.35)) * 0.75; styrke = 0.3; eksp = 30.0; }
   else { farge = vec3(0.02, 0.05, 0.06); styrke = 1.4; eksp = 60.0; glansFarge = vec3(0.7, 0.9, 1.0); metall = 0.8; }
   float diff = max(dot(n, uSol), 0.0);
   float himmel = 0.5 + 0.5 * n.y;

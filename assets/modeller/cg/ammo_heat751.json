@@ -1,0 +1,34 @@
+{
+  "kilde": "Ammo_M84mm.obj",
+  "enhet": "m",
+  "hjørner": 1098,
+  "trekanter": 1542,
+  "buffere": {
+    "posisjon": {
+      "type": "Float32Array",
+      "offset": 0,
+      "lengde": 3294
+    },
+    "normal": {
+      "type": "Int16Array",
+      "offset": 13176,
+      "lengde": 3294
+    },
+    "materiale": {
+      "type": "Uint8Array",
+      "offset": 19764,
+      "lengde": 1098
+    },
+    "indeks": {
+      "type": "Uint16Array",
+      "offset": 20864,
+      "lengde": 4626
+    },
+    "uv": {
+      "type": "Float32Array",
+      "offset": 30116,
+      "lengde": 2196
+    }
+  },
+  "tekstur": "ammo.png"
+}

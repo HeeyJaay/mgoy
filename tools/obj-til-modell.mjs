@@ -12,7 +12,7 @@ import { createReadStream, readFileSync } from "node:fs";
 import { writeFile, mkdir } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { dirname } from "node:path";
-import { deflateSync } from "node:zlib";
+import { deflateSync, inflateSync } from "node:zlib";
 
 const MODELLER = {
   // MG42 (3ds Max, høyrehendt, y opp, munningen mot +z). Akse og munning målt i modellen,
@@ -46,7 +46,8 @@ const MODELLER = {
     tillegg: [{
       navn: "rødpunkt", kilde: "assets/modeller/optikk/kilde/scope05.obj", skala: 0.01, framover: "+z",
       fot: [0, 22.4, 4], // skinna over kassen (kildekoordinater i HK416-modellen)
-      sikteAkse: [-0.3, 4.4], // rørets akse i optikkmodellen (x, y) – sirkeltilpasset tverrsnitt
+      sikteAkse: [0, 4.06], // rørets akse i optikkmodellen (x, y) – symmetrisk tverrsnitt, målt på innsiden
+      fjernInnenfor: 1.8, // linser og indre ringer (alt innenfor 1,8 cm fra aksen) – så man ser rett gjennom
     }],
   },
   // HK417A1 (Blender, y opp, munningen mot −x). Med demper, kikkertsikte og tobeinsstøtte. Skaleres til
@@ -61,6 +62,30 @@ const MODELLER = {
     },
     sikte: { gruppe: "hk417a1_scope" },
   },
+  // Carl Gustaf M2 (Maya, centimeter, y opp, munningen mot +z). Kikkertsiktet på venstre side har egen
+  // tekstur; de to teksturene legges side om side i ett bilde (UV skaleres).
+  cg: {
+    kilde: "assets/modeller/cg/kilde/CarlGustafM2.obj", ut: "assets/modeller/cg/cg",
+    skala: 0.01, framover: "+z", materialer: { "CGM2_ScopeBase CGM2_ScopeGlass01": 7, "CGM2_ScopeBase CGM2_ScopeGlass02": 7 },
+    tekstur: { ut: "assets/modeller/cg/cg.png", størrelse: 1024, deler: [
+      { fil: "assets/modeller/cg/kilde/CGM2_BaseColor.png" },
+      { fil: "assets/modeller/cg/kilde/CGM2Scope_BaseColor.png", grupper: (g) => g.startsWith("CGM2_Scope") },
+    ] },
+    sikte: { gruppe: "CGM2_ScopeBase" },
+  },
+  // 84 mm-ammunisjon til Carl Gustaf (Maya, centimeter, munningen/spissen mot +z). Én modell per type,
+  // brukt til bildene i ammovalget.
+  ...Object.fromEntries([
+    ["heat751", ["Cal_84mm_HEAT751"]],
+    ["hedp502", ["Cal_84mm_HEDP502", "Cal_84mm_HEDP502Warhead"]],
+    ["he441", ["Cal_84mm_HE441B", "Cal_84mm_HE441B Cal_84mm_HE441BTop", "Cal_84mm_HE441BWarhead"]],
+    ["smoke469", ["Cal_84mm_SMOKE469C", "Cal_84mm_SMOKE469CWarhead"]],
+    ["illum545", ["Cal_84mm_ILLUM545C", "Cal_84mm_ILLUM545C Cal_84mm_ILLUM545CTop", "Cal_84mm_ILLUM545CWarhead"]],
+  ].map(([id, grupper]) => [`ammo_${id}`, {
+    kilde: "assets/modeller/cg/kilde/Ammo_M84mm.obj", ut: `assets/modeller/cg/ammo_${id}`, grupper,
+    skala: 0.01, framover: "+z",
+    tekstur: { ut: "assets/modeller/cg/ammo.png", størrelse: 512, deler: [{ fil: "assets/modeller/cg/kilde/Cal_84mm_BaseColor.png" }] },
+  }])),
 };
 
 const GLATT_GRADER = 40; // kanter skarpere enn dette får egne normaler når normalene regnes ut
@@ -103,7 +128,10 @@ async function lesObj(M) {
       }
       let mat = M.tekstur ? 6 : M.plast?.includes(gruppe) ? 1 : 0;
       if (M.materialer?.[mtl] !== undefined) mat = M.materialer[mtl];
-      flater.push({ v, n, t, mat, gruppe });
+      if (M.materialer?.[gruppe] !== undefined) mat = M.materialer[gruppe];
+      // Hvilken teksturdel flaten bruker (når flere teksturer legges side om side)
+      const del = M.tekstur?.deler ? Math.max(0, M.tekstur.deler.findIndex((d) => d.grupper?.(gruppe))) : 0;
+      flater.push({ v, n, t, mat, gruppe, del });
     }
   }
   if (!flater.length) throw new Error(`${M.kilde}: fant ingen flater (sjekk gruppenavn)`);
@@ -138,6 +166,13 @@ function roterGrupper(M, V, flater) {
 async function bygg(M, { normaliser = true } = {}) {
   const { V, N, T: VT, flater } = await lesObj(M);
   roterGrupper(M, V, flater);
+  // Fjern flater som ligger helt inne i et rør (linser, indre ringer) – kildekoordinater
+  if (M.fjernInnenfor && M.sikteAkse) {
+    const [ax, ay] = M.sikteAkse, r = M.fjernInnenfor;
+    for (let i = flater.length - 1; i >= 0; i--) {
+      if (flater[i].v.every((j) => Math.hypot(V[3 * j] - ax, V[3 * j + 1] - ay) < r)) flater.splice(i, 1);
+    }
+  }
   const akser = aksefunksjon(M.framover);
   const brukt = new Set(); for (const f of flater) for (const i of f.v) brukt.add(i);
 
@@ -226,7 +261,7 @@ async function bygg(M, { normaliser = true } = {}) {
 
   // Trekanter og normaler (fra fila, ellers regnet ut med glatting innen GLATT_GRADER)
   const tri = [];
-  for (const f of fl) for (let i = 1; i + 1 < f.v.length; i++) tri.push({ v: [f.v[0], f.v[i], f.v[i + 1]], n: [f.n[0], f.n[i], f.n[i + 1]], t: [f.t[0], f.t[i], f.t[i + 1]], mat: f.mat });
+  for (const f of fl) for (let i = 1; i + 1 < f.v.length; i++) tri.push({ v: [f.v[0], f.v[i], f.v[i + 1]], n: [f.n[0], f.n[i], f.n[i + 1]], t: [f.t[0], f.t[i], f.t[i + 1]], mat: f.mat, del: f.del ?? 0 });
   const harNormaler = N.length > 0 && tri.every((t) => t.n[0] >= 0);
   const medUV = !!M.tekstur;
   const ut = { pos: [], nor: [], mat: [], uv: [], idx: [] };
@@ -237,10 +272,17 @@ async function bygg(M, { normaliser = true } = {}) {
     return i;
   };
   const enhet = (a) => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
-  const uvFor = (ti) => (medUV && ti >= 0 ? [VT[2 * ti], VT[2 * ti + 1]] : [0, 0]);
+  // UV: med flere teksturer side om side skaleres u inn i sin del (del i av n)
+  const nDeler = M.tekstur?.deler?.length ?? 1;
+  const uvFor = (ti, del = 0) => {
+    if (!medUV || ti < 0) return [0, 0];
+    let u = VT[2 * ti], v = VT[2 * ti + 1];
+    if (nDeler > 1) u = (Math.min(0.999, Math.max(0.001, u - Math.floor(u))) + del) / nDeler;
+    return [u, v];
+  };
   if (harNormaler) {
     for (const t of tri) for (let j = 0; j < 3; j++) {
-      ut.idx.push(leggTil(pos.get(t.v[j]), enhet(TN(t.n[j])), t.mat, uvFor(t.t[j]), `${t.v[j]}/${t.n[j]}/${medUV ? t.t[j] : ""}/${t.mat}`));
+      ut.idx.push(leggTil(pos.get(t.v[j]), enhet(TN(t.n[j])), t.mat, uvFor(t.t[j], t.del), `${t.v[j]}/${t.n[j]}/${medUV ? `${t.t[j]}.${t.del}` : ""}/${t.mat}`));
     }
   } else {
     const fn = tri.map((t) => {
@@ -260,8 +302,8 @@ async function bygg(M, { normaliser = true } = {}) {
           if (d >= grense) { s[0] += fn[tj][0]; s[1] += fn[tj][1]; s[2] += fn[tj][2]; }
         }
         const n = enhet(s);
-        const k = `${t.v[j]}/${Math.round(n[0] * 50)},${Math.round(n[1] * 50)},${Math.round(n[2] * 50)}/${medUV ? t.t[j] : ""}/${t.mat}`;
-        ut.idx.push(leggTil(pos.get(t.v[j]), n, t.mat, uvFor(t.t[j]), k));
+        const k = `${t.v[j]}/${Math.round(n[0] * 50)},${Math.round(n[1] * 50)},${Math.round(n[2] * 50)}/${medUV ? `${t.t[j]}.${t.del}` : ""}/${t.mat}`;
+        ut.idx.push(leggTil(pos.get(t.v[j]), n, t.mat, uvFor(t.t[j], t.del), k));
       }
     });
   }
@@ -297,6 +339,42 @@ function lesTga(fil, krymp = 1) {
     rgb[o] = Math.round(r / n); rgb[o + 1] = Math.round(g / n); rgb[o + 2] = Math.round(bl / n);
   }
   return { b, h, rgb };
+}
+
+/** Les en PNG (8 bit, RGB/RGBA, ikke interlacet) og skaler den til størrelse × størrelse. */
+function lesPng(fil, størrelse) {
+  const d = readFileSync(fil);
+  let o = 8, B = 0, H = 0, type = 0;
+  const idat = [];
+  while (o < d.length) {
+    const len = d.readUInt32BE(o), typ = d.toString("ascii", o + 4, o + 8), data = d.subarray(o + 8, o + 8 + len);
+    if (typ === "IHDR") { B = data.readUInt32BE(0); H = data.readUInt32BE(4); type = data[9]; if (data[8] !== 8 || data[12]) throw new Error(`${fil}: bare 8-bit, ikke-interlacet PNG`); }
+    else if (typ === "IDAT") idat.push(data);
+    o += 12 + len;
+  }
+  const px = type === 6 ? 4 : type === 2 ? 3 : 0;
+  if (!px) throw new Error(`${fil}: fargetype ${type} støttes ikke`);
+  const raw = inflateSync(Buffer.concat(idat)), rad = B * px, ut = Buffer.alloc(B * H * px);
+  for (let y = 0; y < H; y++) {
+    const f = raw[y * (rad + 1)], kilde = raw.subarray(y * (rad + 1) + 1, (y + 1) * (rad + 1));
+    for (let x = 0; x < rad; x++) {
+      const a = x >= px ? ut[y * rad + x - px] : 0, b = y ? ut[(y - 1) * rad + x] : 0, c = x >= px && y ? ut[(y - 1) * rad + x - px] : 0;
+      let v = kilde[x];
+      if (f === 1) v += a; else if (f === 2) v += b; else if (f === 3) v += (a + b) >> 1;
+      else if (f === 4) { const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c); v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
+      ut[y * rad + x] = v & 255;
+    }
+  }
+  // Skaler ned (gjennomsnitt over ruter)
+  const rgb = Buffer.alloc(størrelse * størrelse * 3), kx = B / størrelse, ky = H / størrelse;
+  for (let y = 0; y < størrelse; y++) for (let x = 0; x < størrelse; x++) {
+    let r = 0, g = 0, bl = 0, n = 0;
+    for (let j = Math.floor(y * ky); j < Math.floor((y + 1) * ky); j++) for (let i = Math.floor(x * kx); i < Math.floor((x + 1) * kx); i++) {
+      const q = (j * B + i) * px; r += ut[q]; g += ut[q + 1]; bl += ut[q + 2]; n++;
+    }
+    const q = (y * størrelse + x) * 3; rgb[q] = r / n; rgb[q + 1] = g / n; rgb[q + 2] = bl / n;
+  }
+  return { b: størrelse, h: størrelse, rgb };
 }
 
 function skrivPng(fil, { b, h, rgb }) {
@@ -335,10 +413,15 @@ async function konverter(id) {
     }
   }
 
-  // Tekstur
+  // Tekstur (én fil, eller flere lagt side om side)
   let tekstur = null;
   if (M.tekstur) {
-    const bilde = lesTga(M.tekstur.fil, M.tekstur.krymp ?? 1);
+    let bilde;
+    if (M.tekstur.deler) {
+      const S = M.tekstur.størrelse, deler = M.tekstur.deler.map((d) => lesPng(d.fil, S));
+      bilde = { b: S * deler.length, h: S, rgb: Buffer.alloc(S * deler.length * S * 3) };
+      deler.forEach((d, i) => { for (let y = 0; y < S; y++) d.rgb.copy(bilde.rgb, (y * bilde.b + i * S) * 3, y * S * 3, (y + 1) * S * 3); });
+    } else bilde = lesTga(M.tekstur.fil, M.tekstur.krymp ?? 1);
     await mkdir(dirname(M.tekstur.ut), { recursive: true });
     await skrivPng(M.tekstur.ut, bilde);
     tekstur = M.tekstur.ut.split("/").pop();

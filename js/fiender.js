@@ -247,6 +247,16 @@ export class Fiender {
       // Nedslag i dette tidssteget: treff på liggende kropp (kroppen strekker seg bort fra oss) + undertrykking
       if (sk.bane.treff && τ1 >= treffT && (t0 - sk.tStart) / 1000 < treffT) {
         const t = sk.bane.treff;
+        if (sk.virkning) {
+          // Granat: soldater innen dødelig radius faller (liggende er vanskeligere å ramme), flere holdes nede
+          for (const s of mål) {
+            if (!s.levende) continue;
+            const d = Math.hypot(t.x - s.x, t.z - s.z), r = sk.virkning.dødelig * (s.pose.hode[1] < 0.6 ? 0.6 : 1);
+            if (d < r && Math.random() < 1 - (d / r) * 0.5) this.registrerTreff(s, t1);
+            else if (d < sk.virkning.undertrykk) { s.undertrykk(t1, Math.min(d, UNDERTRYKK_M * 0.3)); s.undertrykk(t1, d); }
+          }
+          continue;
+        }
         for (const s of mål) {
           if (!s.levende) continue;
           if (s.pose.hode[1] < 0.6 && Math.abs(t.x - s.x) < 0.3 && t.z >= s.z - 0.2 && t.z <= s.z + 1.6) { this.registrerTreff(s, t1); continue; }
