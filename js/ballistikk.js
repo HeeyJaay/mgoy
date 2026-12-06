@@ -89,6 +89,24 @@ VÅPEN.hk417 = {
   ammunisjon: 20, omlading_s: [3, 4],
 };
 
+// Barrett M82A1 (12,7 × 99 mm, halvautomatisk): skarpskyttervåpen med kikkert, munningsbrems og
+// tobeinsstøtte. Skytes som HK417 (enkeltskudd på kommando), fra 10-skuddsmagasin. Tung kule med lite
+// luftmotstand per masse: flatere bane og mindre vindavdrift enn 7,62. UTKAST: typiske verdier.
+VÅPEN.m82 = {
+  id: "m82", navn: "M82A1", kaliber: "12,7 × 99 mm", modell: "assets/modeller/m82/m82",
+  skarpskytter: true, magasin: true,
+  v0: 853, luftmotstand: 0.00055,
+  kadens: 60,              // (brukes bare til tidsberegning – skytes enkeltskudd)
+  sporlys: false, sporlysBrenner: 0,
+  spredning: { side: 0.25e-3, høyde: 0.25e-3 }, // ca. 1,5 MOA
+  klatring: 0,
+  flamme: { lengde: 1.4, tunger: [4, 6] }, // stor munningsbrems: kraftige tunger til sidene
+  lyd: 0.75, // dypere smell
+  patron: { type: "12.7", lengde: 0.138, diameter: 0.0204, hylse: 0.099, deling: 0.025 },
+  mating: null, utkast: { x: 0.035, y: 0.005, z: -0.93, retning: "høyre" }, bånd: null, lenker: null,
+  ammunisjon: 10, omlading_s: [4, 6],
+};
+
 // Carl Gustaf M2 (84 mm, rekylfri): ett skudd, så lader nr. 2. Ballistikken følger valgt ammunisjon
 // (granater.js: AMMO) – velgAmmo() setter v0 og luftmotstand.
 VÅPEN.cg = {

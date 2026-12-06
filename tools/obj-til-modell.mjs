@@ -62,6 +62,16 @@ const MODELLER = {
     },
     sikte: { gruppe: "hk417a1_scope" },
   },
+  // Barrett M82A1 (Blender, meter, y opp, munningen mot +x). Tobeinsstøtta er felt ut. Den løse patronen
+  // i modellen fjernes. Teksturen har bare påskrifter på svart, så den brukes ikke; modellen er svært
+  // detaljert (455 000 trekanter) og forenkles med et rutenett på 2 mm.
+  m82: {
+    kilde: "assets/modeller/m82/kilde/Barrett_M82A1.obj", ut: "assets/modeller/m82/m82",
+    skala: 1, framover: "+x", utelat: [".50_BMG_bullet_Circle.044", ".50_BMG_hull_Circle.002"],
+    materialer: { "Scope_glass_Circle.089": 7 }, rutenett: 0.002,
+    plast: ["Recoil_pad_Plane.021", "Pistol_grip_Cube.009", "Rear_hand_grip_Plane"],
+    sikte: { gruppe: "Scope_base_Circle.049" },
+  },
   // Carl Gustaf M2 (Maya, centimeter, y opp, munningen mot +z). Kikkertsiktet på venstre side har egen
   // tekstur; de to teksturene legges side om side i ett bilde (UV skaleres).
   cg: {
@@ -321,12 +331,24 @@ async function bygg(M, { normaliser = true } = {}) {
   return { ut, tilSim, akser, skala, fjernet, sikte, medUV };
 }
 
-/** Les en ukomprimert TGA (24/32 bit) og krymp den med en heltallsfaktor. Returnerer {b, h, rgb}. */
+/** Les en TGA (24/32 bit, ukomprimert eller RLE) og krymp den med en heltallsfaktor. Returnerer {b, h, rgb}. */
 function lesTga(fil, krymp = 1) {
-  const d = readFileSync(fil);
+  let d = readFileSync(fil);
   const idLen = d[0], type = d[2], B = d.readUInt16LE(12), H = d.readUInt16LE(14), bpp = d[16], desc = d[17];
-  if (type !== 2) throw new Error(`${fil}: bare ukomprimert TGA støttes (type ${type})`);
-  const px = bpp / 8, start = 18 + idLen, ovenfra = (desc & 0x20) !== 0;
+  if (type !== 2 && type !== 10) throw new Error(`${fil}: bare ukomprimert eller RLE-TGA støttes (type ${type})`);
+  const px = bpp / 8, ovenfra = (desc & 0x20) !== 0;
+  let start = 18 + idLen;
+  if (type === 10) {
+    // RLE: pakker med en teller (øverste bit: gjentatt piksel) – pakk ut til rå piksler først
+    const ut = Buffer.alloc(B * H * px);
+    let i = start, o = 0;
+    while (o < ut.length) {
+      const hode = d[i++], antall = (hode & 0x7f) + 1;
+      if (hode & 0x80) { for (let k = 0; k < antall; k++) { d.copy(ut, o, i, i + px); o += px; } i += px; }
+      else { d.copy(ut, o, i, i + antall * px); o += antall * px; i += antall * px; }
+    }
+    d = ut; start = 0;
+  }
   const b = Math.floor(B / krymp), h = Math.floor(H / krymp), rgb = Buffer.alloc(b * h * 3);
   for (let y = 0; y < h; y++) for (let x = 0; x < b; x++) {
     let r = 0, g = 0, bl = 0;
