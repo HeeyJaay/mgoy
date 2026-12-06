@@ -173,10 +173,12 @@ export class Skytter {
         this.stoppIld();
         const gp = k.x !== undefined ? { x: k.x, z: k.z } : this.grunnpunkt;
         if (!gp) { this.svar("grunnpunkt_ikke_sett", rand(400, 700)); break; }
-        const mål = fraGrunnpunkt(gp, k.klokke, k.avstand);
+        // Uten avstand (og klokke) er målet ved selve grunnpunktet: han leter rundt det
+        const ved = !k.avstand;
+        const mål = ved ? { x: gp.x, z: gp.z } : fraGrunnpunkt(gp, k.klokke, k.avstand);
         const D = Math.hypot(mål.x, mål.z);
         const gd = this.doktrine.grunnpunkt;
-        const radius = Math.max(gd.søkeradius_m, gd.søkeradius_andel * k.avstand, 0.04 * D);
+        const radius = ved ? Math.max(gd.ved_m, 0.05 * D) : Math.max(gd.søkeradius_m, gd.søkeradius_andel * k.avstand, 0.04 * D);
         let soldat = null, best = Infinity;
         for (const s of this.levendeMål()) {
           const dd = Math.hypot(s.x - mål.x, s.z - mål.z);

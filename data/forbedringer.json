@@ -115,7 +115,7 @@
     "id": "d17e988c-4ffc-4647-b548-30385abab57a",
     "tekst": "Når man melder ett grunnpunkt, må man ikke melde en klokkerettning. Dersom målet er i nærheten av grunnpunktet kan man bare melde det der.",
     "opprettet": 1796491768790,
-    "utført": false,
-    "utførtDato": null
+    "utført": true,
+    "utførtDato": 1796566313691
   }
 ]

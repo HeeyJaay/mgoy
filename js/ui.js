@@ -491,6 +491,11 @@ function tegnGpKlokke(S, sp) {
     const d = retning(kl), t = { x: q.x + d.x * (r + 11), y: q.y - d.z * (r + 11) };
     g.fillText(String(kl), t.x, t.y);
   }
+  if (!tilstand.gp.avstand) { // ved grunnpunktet: bare en ring rundt det
+    g.strokeStyle = "#c00"; g.lineWidth = 2.5;
+    g.beginPath(); g.arc(q.x, q.y, Math.max(8, doktrine.grunnpunkt.ved_m * sk), 0, Math.PI * 2); g.stroke();
+    return;
+  }
   const d = retning(tilstand.gp.klokke), m = { x: q.x + d.x * tilstand.gp.avstand * sk, y: q.y - d.z * tilstand.gp.avstand * sk };
   g.strokeStyle = "#c00"; g.lineWidth = 2.5;
   g.beginPath(); g.moveTo(q.x, q.y); g.lineTo(m.x, m.y); g.stroke();
@@ -1289,17 +1294,23 @@ for (const kl of [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) {
   b.dataset.v = kl; $("#gp-klokke").append(b);
 }
 velg("#gp-klokke", tilstand.gp.klokke);
-for (const a of doktrine.grunnpunkt.avstander) {
-  const b = knapp(`${a} m`, () => { tilstand.gp.avstand = a; velg("#gp-avstand", a); tegnPåNytt(); });
+// «Ved»: målet er ved selve grunnpunktet – da trengs ingen klokkeretning (klokkeknappene blir grå)
+for (const a of [0, ...doktrine.grunnpunkt.avstander]) {
+  const b = knapp(a ? `${a} m` : "Ved", () => { tilstand.gp.avstand = a; velg("#gp-avstand", a); visGpKlokke(); tegnPåNytt(); });
   b.dataset.v = a; $("#gp-avstand").append(b);
+  if (!a) b.title = "Målet er ved grunnpunktet (ingen klokkeretning)";
+}
+function visGpKlokke() {
+  for (const b of $("#gp-klokke").children) b.disabled = !tilstand.gp.avstand;
 }
 velg("#gp-avstand", tilstand.gp.avstand);
+visGpKlokke();
 
 $("#gp-meld").addEventListener("click", () => {
   const gp = grunnpunkter.finn(tilstand.gp.valgt), p = terreng.perspektiv;
   if (!gp) { visHint("Velg et grunnpunkt først (klikk i bildet for å peke)", 2200); return; }
   const b = grunnpunkter.bakke(gp, p);
-  buss.send({ type: "gp_mål", grunnpunkt: gp.navn, klokke: tilstand.gp.klokke, avstand: tilstand.gp.avstand,
+  buss.send({ type: "gp_mål", grunnpunkt: gp.navn, klokke: tilstand.gp.avstand ? tilstand.gp.klokke : null, avstand: tilstand.gp.avstand,
     hva: tilstand.mm.hva, x: +b.x.toFixed(1), z: +b.z.toFixed(1) });
 });
 function nyttGrunnpunktHer() {

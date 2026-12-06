@@ -18,7 +18,7 @@
     "ammo":       { "felt": ["ammo"], "beskrivelse": "Carl Gustaf: velg ammunisjon (lades neste gang)" },
     "så_i_lendet": { "felt": ["vinkel"], "beskrivelse": "Nr. 2 peker med flat hånd i retningen han ser" },
     "grunnpunkt": { "felt": ["navn", "x", "z"], "beskrivelse": "Nr. 2 viser til et grunnpunkt" },
-    "gp_mål":     { "felt": ["grunnpunkt", "klokke", "avstand", "hva"], "beskrivelse": "Målangivelse fra grunnpunkt: klokkeretning og avstand fra grunnpunktet" }
+    "gp_mål":     { "felt": ["grunnpunkt", "klokke", "avstand", "hva"], "valgfri": ["klokke"], "beskrivelse": "Målangivelse fra grunnpunkt: klokkeretning og avstand fra grunnpunktet – eller bare «ved» grunnpunktet (avstand 0, ingen klokke)" }
   },
 
   "målmelding": {
@@ -98,7 +98,8 @@
     "_merknad": "Klokkeretning fra grunnpunktet regnes med klokka 12 rett bort fra oss (langs siktelinja), 3 til høyre, 6 mot oss, 9 til venstre.",
     "avstander": [25, 50, 100, 150, 200, 300],
     "søkeradius_m": 15,
-    "søkeradius_andel": 0.3
+    "søkeradius_andel": 0.3,
+    "ved_m": 25
   },
 
   "fareord": [

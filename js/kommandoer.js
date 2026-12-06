@@ -44,7 +44,8 @@ export class Kommandobuss {
     if (!k || typeof k.type !== "string") return "mangler type";
     const def = this.doktrine.kommandotyper[k.type];
     if (!def) return `ukjent type «${k.type}»`;
-    const mangler = def.felt.filter((f) => k[f] === undefined || k[f] === null);
+    // Valgfrie felt (f.eks. klokke når målet er «ved» grunnpunktet) kan mangle
+    const mangler = def.felt.filter((f) => !def.valgfri?.includes(f) && (k[f] === undefined || k[f] === null));
     return mangler.length ? `mangler felt: ${mangler.join(", ")}` : null;
   }
 
@@ -79,7 +80,7 @@ export function kommandoTilTekst(k, doktrine) {
     case "pipebytte": return "Klar for pipebytte!";
     case "så_i_lendet": return `Så i lendet! (peker ${Math.round(k.vinkel * 180 / Math.PI)}°${k.avstand ? `, ca. ${Math.round(k.avstand / 10) * 10} m` : ""})`;
     case "grunnpunkt": return `${k.navn}!`;
-    case "gp_mål": return `${k.grunnpunkt}, klokka ${k.klokke}, ${k.avstand} m, ${finn(doktrine.målmelding.måltyper, k.hva).toLowerCase()}`;
+    case "gp_mål": return `${k.grunnpunkt}, ${k.avstand ? `klokka ${k.klokke}, ${k.avstand} m` : "ved grunnpunktet"}, ${finn(doktrine.målmelding.måltyper, k.hva).toLowerCase()}`;
     case "på": return "På!";
     case "fare": return finn(doktrine.fareord, k.ord).toUpperCase() + "!";
     case "stans": return "Stans!";
