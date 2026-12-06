@@ -29,7 +29,10 @@ export const VÅPEN = {
     utkast: { x: 0, y: -0.05, z: -0.72, retning: "ned" },
     bånd: "dm1", båndUt: { x: 0.045, y: 0.02, z: -0.70 }, lenker: null,
     ammunisjon: 200, seksjon: 50, // 200-skuddsbånd skjøtt sammen av 4 × 50, ligger i kveil på bakken
-    omlading_s: [8, 12],
+    omlading_s: [8, 12], snartTom: [30, 40],
+    // Pipevarme: «skudd» med avkjøling. varsel = «Vi trenger pipebytte», glød = pipa gløder,
+    // krav = skytteren melder «PIPEBYTTE!» selv. z/r = synlig del av løp/kjølejakke som gløder.
+    pipe: { varsel: [300, 400], glød: [400, 500], krav: [500, 600], kjøling: 0.5, byttetid_s: [6, 9], z: [-0.62, -0.06], r: 0.035 },
   },
   m240: {
     id: "m240", navn: "M240B", kaliber: "7,62 × 51 mm", modell: "assets/modeller/m240/m240",
@@ -46,7 +49,8 @@ export const VÅPEN = {
     // M13-lenker som løsner: hylsene ut under, lenkene ut på høyre side (motsatt av matingen)
     utkast: { x: 0, y: -0.06, z: -0.64, retning: "ned" },
     bånd: "m13", lenker: { x: 0.04, y: 0.03, z: -0.66, retning: "høyre" },
-    ammunisjon: 100, omlading_s: [8, 12], // 100-skuddskasse
+    ammunisjon: 100, omlading_s: [8, 12], snartTom: [30, 40], // 100-skuddskasse
+    pipe: { varsel: [300, 400], glød: [400, 500], krav: [500, 600], kjøling: 0.5, byttetid_s: [7, 10], z: [-0.55, -0.05], r: 0.03 },
   },
   m249: {
     id: "m249", navn: "M249", kaliber: "5,56 × 45 mm", modell: "assets/modeller/m249/m249",
@@ -63,7 +67,8 @@ export const VÅPEN = {
     // M27-lenker: hylsene ut av utkastsåpningen på høyre side, lenkene faller ut under
     utkast: { x: 0.04, y: 0, z: -0.60, retning: "høyre" },
     bånd: "m27", lenker: { x: 0, y: -0.05, z: -0.63, retning: "ned" },
-    ammunisjon: 200, omlading_s: [7, 10], // 200-skuddskasse
+    ammunisjon: 200, omlading_s: [7, 10], snartTom: [30, 40], // 200-skuddskasse
+    pipe: { varsel: [300, 400], glød: [400, 500], krav: [500, 600], kjøling: 0.5, byttetid_s: [6, 9], z: [-0.45, -0.05], r: 0.025 },
   },
 };
 

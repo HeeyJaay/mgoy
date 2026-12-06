@@ -13,6 +13,8 @@
     "sveip":      { "felt": [], "beskrivelse": "2–4 byger som føres fram og tilbake over målområdet" },
     "skyt":       { "felt": [], "beskrivelse": "Begynn å skyt – skyt dit du sikter selv om du ikke ser målet" },
     "gjenta":     { "felt": [], "beskrivelse": "Gjenta byge på samme sted" },
+    "lad_om":     { "felt": [], "beskrivelse": "Lad om – skytteren bytter til nytt bånd/ny kasse" },
+    "pipebytte":  { "felt": [], "beskrivelse": "Nr. 2 melder klar for pipebytte" },
     "så_i_lendet": { "felt": ["vinkel"], "beskrivelse": "Nr. 2 peker med flat hånd i retningen han ser" },
     "grunnpunkt": { "felt": ["navn", "x", "z"], "beskrivelse": "Nr. 2 viser til et grunnpunkt" },
     "gp_mål":     { "felt": ["grunnpunkt", "klokke", "avstand", "hva"], "beskrivelse": "Målangivelse fra grunnpunkt: klokkeretning og avstand fra grunnpunktet" }
@@ -66,6 +68,14 @@
     "søk_side_m": 25
   },
 
+  "virkning": {
+    "_merknad": "«PÅ»: skytteren skyter 2–3 lange byger og venter så på melding. Kommer ingen, ber han om nedslag.",
+    "byger": [2, 3],
+    "spør_etter_s": [6, 9],
+    "spør_igjen_etter_s": [8, 11],
+    "maks_spørsmål": 2
+  },
+
   "venting": {
     "_merknad": "Etter en innskytingssalve venter skytteren på melding. Kommer ingen, spør han etter korrigering, og skyter så igjen på samme sted.",
     "spør_etter_s": [7, 10],
@@ -102,6 +112,13 @@
     "gjenta": ["Gjentar.", "Samme sted."],
     "spør_korreksjon": ["Korrigering?", "Hvor er nedslagene?"],
     "tomt": ["Tomt! Lader om!", "Tomt – lader!"],
+    "snart_tom": ["Snart tom!", "Snart tom på bånd!"],
+    "lad_om": ["Lader om!", "Nytt bånd!"],
+    "spør_nedslag": ["Meld nedslag!", "Hvor treffer jeg?"],
+    "pipebytte_trengs": ["Vi trenger pipebytte!", "Pipa er varm – pipebytte!"],
+    "pipebytte": ["PIPEBYTTE!"],
+    "bytter_pipe": ["Bytter pipe!", "Pipebytte – dekk meg!"],
+    "opptatt_pipe": ["Bytter pipe!", "Vent – pipebytte!"],
     "lader": ["Lader!", "Lader om – vent!"],
     "klar": ["Klar!", "MG klar!"],
     "så_i_lendet": ["Følger.", "Ser."],

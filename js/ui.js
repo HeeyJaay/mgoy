@@ -989,6 +989,8 @@ $("#mye").addEventListener("click", () => settMye(!myeVæpnet));
 $("#sveip").addEventListener("click", () => { nullstillTosteg(); buss.send({ type: "sveip" }); });
 $("#skyt").addEventListener("click", () => { nullstillTosteg(); buss.send({ type: "skyt" }); });
 $("#gjenta").addEventListener("click", () => { nullstillTosteg(); buss.send({ type: "gjenta" }); });
+$("#lad-om").addEventListener("click", () => { nullstillTosteg(); buss.send({ type: "lad_om" }); });
+$("#pipebytte").addEventListener("click", () => { nullstillTosteg(); buss.send({ type: "pipebytte" }); });
 
 for (const f of doktrine.fareord) $("#fare").append(knapp(f.tekst.toUpperCase(), () => buss.send({ type: "fare", ord: f.id }), "fare"));
 $("#stans").addEventListener("click", () => buss.send({ type: "stans" }));
@@ -1099,9 +1101,12 @@ $("#hk416").addEventListener("click", () => settRifle(!tilstand.rifle.på));
 function oppdaterAmmo() {
   const el = $("#ammo");
   if (!el) return;
-  const tekst = skytter?.lader ? `Ammunisjon: 0/${AKTIVT.ammunisjon} – lader om …` : `Ammunisjon: ${våpen.igjen}/${AKTIVT.ammunisjon}`;
+  const o = skytter?.opptatt;
+  const varme = Math.round(våpen.varme()), g = våpen.pipeGrense, glør = våpen.glød() > 0;
+  const pipe = o === "pipe" ? "bytter pipe …" : glør ? `${varme} – GLØDER!` : varme >= g.varsel ? `${varme} – varm` : `${varme}`;
+  const tekst = (o === "lader" ? `Ammunisjon: lader om …` : `Ammunisjon: ${våpen.igjen}/${AKTIVT.ammunisjon}`) + ` · Pipe: ${pipe}`;
   if (el.textContent !== tekst) el.textContent = tekst;
-  el.classList.toggle("adv", !!skytter?.lader || våpen.igjen <= 20);
+  el.classList.toggle("adv", !!o || våpen.igjen <= 40 || varme >= g.varsel);
 }
 
 // ---------------------------------------------------------------- grunnpunkter
@@ -1273,11 +1278,12 @@ buss.på("*", (_k, post) => {
 var skytter = new Skytter(buss, doktrine, {
   våpen,
   fiender,
-  påLading: (lader) => {
-    // MG-en er tom: nr. 2 får opp HK416 og dekker til skytteren melder klar
-    settRifle(lader);
-    leggTilLogg(formaterTid(performance.now() - buss.start), lader ? "MG tom – nr. 2 dekker med HK416" : "MG klar – nr. 2 tar ned HK416", "fiende");
-    if (lader) visHint("MG-en lader! Du dekker med HK416: sikt med musa, venstreklikk for å skyte", 4000);
+  påLading: (opptatt, grunn) => {
+    // MG-en lader eller bytter pipe: nr. 2 får opp HK416 og dekker til skytteren melder klar
+    settRifle(opptatt);
+    const hva = { tomt: "MG tom", lader: "MG lader om", pipe: "Pipebytte" }[grunn] ?? "MG ute";
+    leggTilLogg(formaterTid(performance.now() - buss.start), opptatt ? `${hva} – nr. 2 dekker med HK416` : "MG klar – nr. 2 tar ned HK416", "fiende");
+    if (opptatt) visHint(`${hva}! Du dekker med HK416: sikt med musa, venstreklikk for å skyte`, 4000);
   },
   påSvar: (tekst) => {
     leggTilLogg(formaterTid(performance.now() - buss.start), `Skytter: ${tekst}`, "svar");

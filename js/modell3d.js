@@ -26,7 +26,9 @@ uniform vec2 uDybde;
 varying vec3 vNor;
 varying vec3 vVerden;
 varying float vMat;
+varying vec3 vLok;
 void main() {
+  vLok = aPos;
   vec3 lok = iA * aPos.x + iB * aPos.y + iC * aPos.z + iT;
   vec3 w = uMunning + uRot * lok;
   float z = w.z;
@@ -48,8 +50,11 @@ precision mediump float;
 varying vec3 vNor;
 varying vec3 vVerden;
 varying float vMat;
+varying vec3 vLok;
 uniform vec3 uKamera;
 uniform vec3 uSol;
+uniform float uGlod;
+uniform vec3 uSone;
 void main() {
   vec3 n = normalize(vNor);
   vec3 tilOye = normalize(uKamera - vVerden);
@@ -69,6 +74,13 @@ void main() {
   float speil = metall * (0.25 + 0.75 * clamp(r.y * 0.5 + 0.5, 0.0, 1.0));
   float kant = pow(1.0 - max(dot(n, tilOye), 0.0), 3.0) * 0.08;
   vec3 c = farge * (0.35 + 0.75 * himmel) + farge * 1.6 * diff + glansFarge * (glans + speil * 0.35) + vec3(kant);
+  if (uGlod > 0.0 && vMat < 0.5) {
+    float langs = smoothstep(uSone.x, uSone.x + 0.12, vLok.z) * (1.0 - smoothstep(uSone.y - 0.15, uSone.y, vLok.z));
+    float naer = 1.0 - smoothstep(uSone.z * 0.6, uSone.z * 1.3, length(vLok.xy));
+    float w = langs * naer * uGlod;
+    vec3 glo = mix(vec3(0.45, 0.03, 0.0), vec3(0.95, 0.32, 0.06), uGlod); // mørk rød -> oransje
+    c = mix(c, glo * 1.15, w * 0.75);
+  }
   gl_FragColor = vec4(pow(c, vec3(1.0 / 1.1)), 1.0);
 }`;
 
@@ -114,7 +126,7 @@ class VåpenModell {
     this.loc = {};
     for (const a of ["aPos", "aNor", "aMat", "iA", "iB", "iC", "iT", "iFlagg"]) this.loc[a] = gl.getAttribLocation(prog, a);
     this.u = {};
-    for (const navn of ["uRot", "uMunning", "uProj", "uStr", "uDybde", "uKamera", "uSol"]) this.u[navn] = gl.getUniformLocation(prog, navn);
+    for (const navn of ["uRot", "uMunning", "uProj", "uStr", "uDybde", "uKamera", "uSol", "uGlod", "uSone"]) this.u[navn] = gl.getUniformLocation(prog, navn);
 
     const indeks = buf("indeks");
     if (indeks instanceof Uint32Array && !gl.getExtension("OES_element_index_uint")) throw new Error("32-bits indekser støttes ikke");
@@ -183,7 +195,7 @@ class VåpenModell {
    * risting = skjermforskyvning {x, y} i CSS-piksler (rekyl).
    * instanser = [{mesh: "patron"|"hylse"|"lenke", data: Float32Array (13 tall per instans, verdenskoordinater), risting: bool}]
    */
-  tegn(v, m, { az, el }, risting = { x: 0, y: 0 }, instanser = []) {
+  tegn(v, m, { az, el }, risting = { x: 0, y: 0 }, instanser = [], { glød = 0, sone = null } = {}) {
     const { g, p, s } = v;
     const gl = this.gl;
     const dpr = window.devicePixelRatio || 1;
@@ -206,8 +218,10 @@ class VåpenModell {
     const sol = [-0.35, 0.85, 0.4], l = Math.hypot(...sol);
     gl.uniform3f(this.u.uSol, sol[0] / l, sol[1] / l, sol[2] / l);
 
-    // Våpenet
+    // Våpenet (pipa kan gløde: sone = [z fra, z til, radius] i modellkoordinater)
     proj(risting);
+    gl.uniform1f(this.u.uGlod, sone ? glød : 0);
+    if (sone) gl.uniform3f(this.u.uSone, sone[0], sone[1], sone[2]);
     gl.uniformMatrix3fv(this.u.uRot, false, rot);
     gl.uniform3f(this.u.uMunning, m.x, m.y, m.z);
     this.settInstanser(null);
@@ -216,6 +230,7 @@ class VåpenModell {
 
     // Patroner, hylser og lenker (verdenskoordinater)
     if (this.kanTegnePatroner) {
+      gl.uniform1f(this.u.uGlod, 0);
       gl.uniformMatrix3fv(this.u.uRot, false, [1, 0, 0, 0, 1, 0, 0, 0, 1]);
       gl.uniform3f(this.u.uMunning, 0, 0, 0);
       for (const ins of instanser) {

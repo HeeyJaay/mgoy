@@ -52,8 +52,17 @@ export class Kjede {
         if (l >= igjen) { rest += igjen; break; }
         igjen -= l; rest = 0; i++; a = bane[i];
       }
-      const b = bane[Math.min(i + 1, bane.length - 1)], L = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) || 1, f = Math.min(1, rest / L);
-      const pt = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+      let pt;
+      if (i + 1 < bane.length) {
+        const b = bane[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) || 1, f = Math.min(1, rest / L);
+        pt = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+      } else {
+        // Banen er brukt opp: fortsett rett fram (ikke legg ledd oppå hverandre – de ville skutt fra hverandre)
+        const s = this.p.at(-1), f0 = this.p.at(-2) ?? bane.at(-2) ?? s;
+        let d = [s[0] - f0[0], s[1] - f0[1], s[2] - f0[2]];
+        const l = Math.hypot(...d) || 1; d = d.map((x) => x / l);
+        pt = [s[0] + d[0] * this.deling, s[1] + d[1] * this.deling, s[2] + d[2] * this.deling];
+      }
       this.p.push(pt); this.q.push([...pt]); this.nr.push(nrFra + k);
     }
     this.sover = this.p.map(() => false);
@@ -72,13 +81,18 @@ export class Kjede {
   oppdater(dt, { anker = null, hale = null, bakke }) {
     this.rest = Math.min(this.rest + dt, 0.1);
     let uro = 0;
+    // Fri ende (ikke festet i kasse/kveil): et bånd med 15–20+ patroner er tungt og henger roligere;
+    // bare de siste 5–10 patronene kan piske litt rundt. Tyngden gir mer demping og mindre fart fra rykk.
+    this.friHale = !!anker && !hale;
+    const tung = this.friHale && this.p.length > 10;
+    const demping = !this.friHale ? DEMPING : tung ? 0.93 : 0.965;
     while (this.rest >= STEG) {
       this.rest -= STEG;
       const n = this.p.length;
       for (let i = 0; i < n; i++) {
         if (this.sover[i]) continue;
         const p = this.p[i], q = this.q[i];
-        const vx = (p[0] - q[0]) * DEMPING, vy = (p[1] - q[1]) * DEMPING, vz = (p[2] - q[2]) * DEMPING;
+        const vx = (p[0] - q[0]) * demping, vy = (p[1] - q[1]) * demping, vz = (p[2] - q[2]) * demping;
         q[0] = p[0]; q[1] = p[1]; q[2] = p[2];
         p[0] += vx; p[1] += vy - G * STEG * STEG; p[2] += vz;
       }
@@ -87,7 +101,7 @@ export class Kjede {
       for (let i = 1; i < n; i++) {
         if (!this.sover[i] || this.sover[i - 1]) continue;
         const a = this.p[i - 1], b = this.p[i];
-        if (Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) > this.deling * 1.001) this.sover[i] = false;
+        if (Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) > this.deling * 1.01) this.sover[i] = false;
       }
       for (let r = 0; r < RUNDER; r++) {
         if (A) { this.p[0][0] = A[0]; this.p[0][1] = A[1]; this.p[0][2] = A[2]; }
@@ -130,16 +144,45 @@ export class Kjede {
             const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
             const l = Math.hypot(dx, dy, dz);
             if (l <= this.deling * Kjede.maks) continue;
-            const k = (l - this.deling) / l, mx = dx * k, my = dy * k, mz = dz * k;
+            if (this.sover[i]) {
+              // Ligger i ro på bakken: løftes først når det blir dratt i – og da med en gang
+              if (retning < 0 || l <= this.deling * 1.01) continue;
+              this.sover[i] = false;
+            }
+            let mx, my, mz;
+            const gulvB = bakke + this.radius, høyde = a[1] - gulvB;
+            if (b[1] <= gulvB + 0.001 && høyde < this.deling * 0.98) {
+              // Ledd som ligger på bakken, glir bortover langs bakken (tyngden holder det nede) –
+              // det løftes først når leddet foran drar det opp
+              const h = Math.sqrt(this.deling * this.deling - Math.max(0, høyde) * Math.max(0, høyde));
+              const lh = Math.hypot(dx, dz) || 1e-9;
+              mx = b[0] - (a[0] + dx / lh * h); my = b[1] - gulvB; mz = b[2] - (a[2] + dz / lh * h);
+            } else {
+              const k = (l - this.deling) / l;
+              mx = dx * k; my = dy * k; mz = dz * k;
+            }
             b[0] -= mx; b[1] -= my; b[2] -= mz;
-            // Farten et rykk gir, begrenses til MAKS_RYKKFART – ellers slenges ledd som dras langt på én gang.
-            // Små rettinger tar bort farten de retter, ellers kommer båndet aldri til ro.
+            // Hvor mye av flyttingen som blir fart (Verlet: det som ikke flyttes med i forrige posisjon).
+            // Små rettinger blir fart som vanlig (det motvirker tyngden, så båndet kommer til ro).
+            // Store rykk gir høyst MAKS_RYKKFART – ellers slenges ledd som dras langt på én gang.
             const lm = Math.abs(mx) + Math.abs(my) + Math.abs(mz);
-            const v = lm > 0.002 ? Math.min(0.12, MAKS_RYKKFART * STEG / lm) : 0;
+            const fart = lm > 0.002 ? Math.min(1, (tung ? 0.5 : 1) * MAKS_RYKKFART * STEG / lm) : 1;
             const q = this.q[i];
-            q[0] -= mx * v; q[1] -= my * v; q[2] -= mz * v;
+            q[0] -= mx * (1 - fart); q[1] -= my * (1 - fart); q[2] -= mz * (1 - fart);
             this.sover[i] = false;
           }
+        }
+      }
+      // Bånd med fri ende: patronene som har lagt seg i ro på bakken ytterst, blir liggende (som i kveilen)
+      // til båndet løfter dem – ellers dras hele den liggende delen med og slår rundt.
+      if (this.dras && A && !H) {
+        const gulv = bakke + this.radius + 0.0008;
+        for (let i = n - 1; i >= 4; i--) {
+          if (this.sover[i]) continue;
+          if (i < n - 1 && !this.sover[i + 1]) break;
+          const p = this.p[i], q = this.q[i];
+          if (p[1] > gulv || Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) + Math.abs(p[2] - q[2]) > 0.03 * STEG) break;
+          this.sover[i] = true; q[0] = p[0]; q[1] = p[1]; q[2] = p[2];
         }
       }
       // Hvor mye kjeden faktisk flyttet seg i dette steget (etter festing, avstander og bakke)
@@ -201,6 +244,8 @@ export class Kjede {
    * Støtet gis som fart (m/s) ved å flytte forrige posisjon (Verlet).
    */
   støt(styrke) {
+    // Et tungt, fritt hengende bånd hopper lite; de siste få patronene kan slå mer
+    if (this.friHale) styrke *= this.p.length > 10 ? 0.05 : 0.35;
     const n = Math.min(12, this.p.length);
     const side = (Math.random() - 0.5) * 2; // hvilken vei denne patronen slår ut
     for (let i = 1; i < n; i++) {

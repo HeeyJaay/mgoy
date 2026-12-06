@@ -42,8 +42,44 @@ export class Vapen {
     this.hylser = [];           // hylser og lenker i lufta og på bakken
     this.igjen = V.ammunisjon ?? 200; // patroner igjen i båndet/kassen
     this.påTomt = null;         // kalles når siste patron er skutt
+    this.påSnartTom = null;     // 30–40 igjen
+    this.påPipeVarsel = null;   // pipa er varm: trenger pipebytte
+    this.påPipeKrav = null;     // pipa er for varm: skytteren bytter selv
     this.løseBånd = [];         // tomme DM1-seksjoner som har falt av (MG3)
+    this.nyttBånd();
+    this.nyPipe();
   }
+
+  /** Grense for «Snart tom!» (trekkes på nytt for hvert bånd). */
+  nyttBånd() {
+    const [a, b] = V.snartTom ?? [30, 40];
+    this.snartTomVed = Math.round(a + Math.random() * (b - a));
+    this.snartTomMeldt = false;
+  }
+
+  /** Ny (kald) pipe, med nye grenser for varsel, glød og krav. */
+  nyPipe() {
+    const P = V.pipe ?? { varsel: [300, 400], glød: [400, 500], krav: [500, 600] };
+    const r = ([a, b]) => a + Math.random() * (b - a);
+    this.pipeGrense = { varsel: r(P.varsel), glød: r(P.glød), krav: r(P.krav) };
+    this.varmeVerdi = 0; this.varmeT = performance.now();
+    this.pipeVarslet = false; this.pipeKrevd = false;
+  }
+
+  /** Pipevarmen i «skudd»: øker med hvert skudd, kjøles av med pipe.kjøling skudd per sekund. */
+  varme(nå = performance.now()) {
+    const k = V.pipe?.kjøling ?? 0.5;
+    return Math.max(0, this.varmeVerdi - k * (nå - this.varmeT) / 1000);
+  }
+
+  /** Hvor mye pipa gløder (0–1). */
+  glød(nå = performance.now()) {
+    const g = this.pipeGrense, v = this.varme(nå);
+    return Math.max(0, Math.min(1, (v - g.glød) / Math.max(1, g.krav - g.glød)));
+  }
+
+  /** Pipebytte: kald pipe. */
+  pipebytte() { this.nyPipe(); }
 
   /** Nytt bånd/ny kasse: full ammunisjon, båndene legges på nytt (det gamle tomme båndet faller av). */
   ladOm() {
@@ -51,6 +87,7 @@ export class Vapen {
     this.båndUt = null;
     this.igjen = V.ammunisjon ?? 200;
     this.kjedeFor = null;
+    this.nyttBånd();
   }
 
   /** En tom båndseksjon faller av og ned på bakken. */
@@ -166,6 +203,12 @@ export class Vapen {
       this.avfyrt++;
       this.igjen = Math.max(0, this.igjen - 1);
       this.sisteAvfyring = sk.tStart;
+      // Pipevarme og meldinger
+      this.varmeVerdi = this.varme(sk.tStart) + 1; this.varmeT = sk.tStart;
+      const h = this.varmeVerdi, g = this.pipeGrense;
+      if (!this.pipeVarslet && h >= g.varsel) { this.pipeVarslet = true; this.påPipeVarsel?.(); }
+      if (!this.pipeKrevd && h >= g.krav) { this.pipeKrevd = true; this.stopp(); this.påPipeKrav?.(); }
+      if (!this.snartTomMeldt && this.igjen > 0 && this.igjen <= this.snartTomVed) { this.snartTomMeldt = true; this.påSnartTom?.(); }
       if (m) {
         this.kastUt(m, sk.tStart);
         const inn = this.båndInn, kv = this.kveil;
@@ -179,7 +222,7 @@ export class Vapen {
           // Fra kassen kommer en ny patron så lenge det er flere igjen enn det som ligger i båndet ute
           const iKassen = V.mating.kasse ? this.igjen - (inn.lengde - 1) : 0;
           inn.trekkInn(iKassen > 0 ? inn.nr.at(-1) + 1 : null);
-          if (kv) kv.feste = null; // kveilen er tom: enden henger fritt
+          // (kveilen er tom: enden blir liggende der den er til båndet løfter den – se oppdaterKjeder)
         }
         if (V.båndUt) {
           const R = this.ramme(m), u = V.båndUt;
@@ -208,7 +251,7 @@ export class Vapen {
     const daz = r.az - v.az, del = r.el - v.el;
     const beveger = Math.abs(daz) > 1e-5 || Math.abs(del) > 1e-5;
     if (beveger) { v.az += daz * 0.12; v.el += del * 0.12; }
-    return beveger || this.skudd.length > 0 || hylserFlyr || båndRykker || båndBeveger;
+    return beveger || this.skudd.length > 0 || hylserFlyr || båndRykker || båndBeveger || this.glød(nå) > 0;
   }
 
   /** Lag båndene (kjedene) for våpenet hvis de mangler eller våpenet er byttet. */
@@ -216,6 +259,7 @@ export class Vapen {
     if (this.kjedeFor === V.id) return;
     if (this.kjedeVåpen !== V.id) { // nytt våpen: full ammunisjon, ingen løse bånd
       this.kjedeVåpen = V.id; this.igjen = V.ammunisjon ?? 200; this.løseBånd = []; this.båndUt = null;
+      this.nyttBånd(); this.nyPipe();
     }
     this.kjedeFor = V.id;
     const R = this.ramme(m), mt = V.mating, pt = V.patron;
@@ -230,7 +274,11 @@ export class Vapen {
       const K = R.punkt(mt.kasse.x, mt.kasse.y, mt.z);
       const avst = Math.hypot(K[0] - F[0], K[1] - F[1], K[2] - F[2]);
       const antall = Math.min(this.igjen, Math.max(3, Math.round(avst * (mt.slakk ?? 1.3) / pt.deling) + 1));
-      const midt = [(F[0] + K[0]) / 2, Math.max(F[1], K[1]) + 0.02, (F[2] + K[2]) / 2];
+      // Senk midtpunktet til buen er like lang som båndet (ellers må ledd legges utenfor banen)
+      const midt = [(F[0] + K[0]) / 2, (F[1] + K[1]) / 2, (F[2] + K[2]) / 2];
+      const lengde = () => Math.hypot(midt[0] - F[0], midt[1] - F[1], midt[2] - F[2]) + Math.hypot(K[0] - midt[0], K[1] - midt[1], K[2] - midt[2]);
+      for (let i = 0; i < 60 && lengde() < (antall - 1) * pt.deling; i++) midt[1] -= 0.003;
+      this.kasseLengde = antall;
       this.båndInn.leggUt([F, midt, K], antall, this.avfyrt + 1);
     } else {
       this.leggKveil(R, F, bakke);
@@ -262,7 +310,8 @@ export class Vapen {
     const topp = bane[0];
     const ned = R.punkt(mt.x - 0.1, 0, mt.z + 0.03); ned[1] = topp[1] + 0.05;
     const heng = Math.hypot(ned[0] - F[0], ned[1] - F[1], ned[2] - F[2]) + Math.hypot(topp[0] - ned[0], topp[1] - ned[1], topp[2] - ned[2]);
-    const henger = Math.min(this.igjen, Math.max(4, Math.round(heng * 1.12 / pt.deling) + 1));
+    // Uten slakk: tyngden drar båndet ned, og da løftes flere patroner av kveilen til det henger fritt
+    const henger = Math.min(this.igjen, Math.max(4, Math.floor(heng / pt.deling) + 1));
     this.båndInn.leggUt([F, ned, topp], henger, this.avfyrt + 1);
     // Resten ligger i kveilen (første punkt er der det hengende stykket slutter, så det hoppes over)
     const iKveil = this.igjen - henger;
@@ -293,9 +342,14 @@ export class Vapen {
     if (nå !== null) this.kjedeNå = nå;
     const R = this.ramme(m), mt = V.mating;
     const bakke = m.y - BAKKE_UNDER_LØP;
-    // Våpenet rister mens det skyter, og matingen napper i båndet
-    const skyter = nå !== null && nå - this.sisteAvfyring < 60;
-    const rist = () => skyter ? [(Math.random() - 0.5) * 0.004, (Math.random() - 0.5) * 0.004, (Math.random() - 0.5) * 0.003] : [0, 0, 0];
+    // Våpenet rykker litt for hvert skudd (én liten forskyvning per skudd som dør ut på ~40 ms) –
+    // ikke tilfeldig risting hvert beregningssteg, som pumper energi inn i båndet og får det til å piske
+    if (nå !== null && this.sisteAvfyring !== this.ristFor) {
+      this.ristFor = this.sisteAvfyring;
+      this.ristV = [(Math.random() - 0.5) * 0.003, (Math.random() - 0.5) * 0.003, (Math.random() - 0.5) * 0.002];
+    }
+    const dø = nå === null || !this.ristV ? 0 : Math.max(0, 1 - (nå - this.sisteAvfyring) / 40);
+    const rist = () => this.ristV ? this.ristV.map((x) => x * dø) : [0, 0, 0];
     let beveger = false;
     const inn = this.båndInn;
     if (inn?.lengde) {
@@ -313,9 +367,14 @@ export class Vapen {
         if (kv && kv.brukt < kv.punkter.length) {
           const pos = kv.punkter[kv.brukt];
           inn.leggTilHale(pos, kv.nr[kv.brukt]); kv.brukt++; kv.feste = pos;
-        } else if (K && this.igjen - inn.lengde > 0) {
+        } else if (K && this.igjen - inn.lengde > 0 && inn.lengde < (this.kasseLengde ?? 99) + 2) {
+          // Fra kassen dras det bare ut patroner når matingen trekker – ikke av tyngden alene
           inn.leggTilHale(K, inn.nr.at(-1) + 1);
-        } else break;
+        } else {
+          // Kveilen er tom og båndet strammes: enden løftes fra bakken og henger fritt herfra
+          if (kv?.feste) kv.feste = null;
+          break;
+        }
       }
     }
     if (this.båndUt?.lengde) {
@@ -625,7 +684,8 @@ export class Vapen {
     if (!i3d && hylserFørst) tegnHylser(g, proj, pxm, this.hylser, nå);
     if (this.modell) {
       // Ekte 3D-modell (assets/modeller) – samme perspektiv, samme rekyl
-      this.modell.tegn(v, m, this.visRetning, { x: jx, y: jy }, i3d ? this.patronInstanser(m, nå) : []);
+      this.modell.tegn(v, m, this.visRetning, { x: jx, y: jy }, i3d ? this.patronInstanser(m, nå) : [],
+        { glød: this.glød(nå), sone: V.pipe ? [...V.pipe.z, V.pipe.r] : null });
       if (!i3d) {
         this.tegnBånd(g, proj, pxm, m, nå);
         if (!hylserFørst) tegnHylser(g, proj, pxm, this.hylser, nå);

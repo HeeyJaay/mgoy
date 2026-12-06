@@ -23,8 +23,13 @@
 //   grunnpunkt  -> legger våpenet på grunnpunktet, «Sett grunnpunkt.»
 //   gp_mål      -> mål angitt fra grunnpunkt (klokke + avstand fra grunnpunktet): leter der,
 //                  «Sett!» + innskytingssalve hvis han ser målet, ellers «Ser ikke målet!»
-//   (tomt)      -> båndet/kassen er tom: «Tomt! Lader om!», lader om (8–12 s) og melder «Klar!».
-//                  Mens han lader, svarer han «Lader!» på ildkommandoer.
+//   på          -> 2–3 lange byger, så venter han. Ingen melding: «Meld nedslag!» / «Hvor treffer jeg?»
+//   (snart tom) -> 30–40 skudd igjen: «Snart tom!»
+//   (tomt)/lad_om -> «Tomt! Lader om!» / «Lader om!», lader om (8–12 s) og melder «Klar!».
+//                  Mens han lader, svarer han «Lader!» på ildkommandoer; nr. 2 dekker med HK416.
+//   (pipevarme) -> 300–400 skudd jevn ild: «Vi trenger pipebytte!». Nr. 2 melder «Klar for pipebytte»
+//                  (pipebytte) -> han bytter pipe mens nr. 2 dekker. Reagerer ikke nr. 2, gløder pipa
+//                  ved 400–500, og ved 500–600 roper han «PIPEBYTTE!» og bytter selv.
 //   stans/fare  -> stanser ilden
 //
 // Ser skytteren virkelige mål (fiender), legger han seg på målet nærmest meldt retning og avstand
@@ -33,7 +38,7 @@ import { gauss, løsElevasjon, rekkevidde, AKTIVT } from "./ballistikk.js";
 
 const MIN_AVSTAND = 30, MAKS_AVSTAND = 2000;
 
-const MAKS_VIRKNINGSSALVER = 8;
+
 const INNSKYTING_SKUDD = [4, 6];
 const VIRKNING_SKUDD = [14, 22]; // «PÅ» gir ekstra lange byger
 
@@ -41,9 +46,14 @@ export class Skytter {
   constructor(buss, doktrine, { påSvar, våpen, fiender, påLading } = {}) {
     this.doktrine = doktrine;
     this.påSvar = påSvar ?? (() => {});
-    this.påLading = påLading ?? (() => {}); // (lader: bool) – brukes til at nr. 2 dekker med HK416
-    this.lader = false;
-    if (våpen) våpen.påTomt = () => this.tomt();
+    this.påLading = påLading ?? (() => {}); // (opptatt: bool, grunn) – nr. 2 dekker med HK416
+    this.opptatt = null; // null | "lader" | "pipe"
+    if (våpen) {
+      våpen.påTomt = () => this.tomt();
+      våpen.påSnartTom = () => this.svar("snart_tom", rand(200, 500));
+      våpen.påPipeVarsel = () => this.svar("pipebytte_trengs", rand(300, 700));
+      våpen.påPipeKrav = () => this.byttPipe(true);
+    }
     this.våpen = våpen;
     this.fiender = fiender;
     this.mål = null;        // soldaten skytteren skyter på (hvis han ser en)
@@ -59,13 +69,13 @@ export class Skytter {
     if (!post.gyldig) return;
     this.avbrytVenting();
     this.venteganger = 0;
-    if (this.lader && ILDKOMMANDOER.has(k.type)) {
+    if (this.opptatt && ILDKOMMANDOER.has(k.type)) {
       // Kan ikke skyte mens han lader – men tar imot målet så han er klar
       if (k.type === "målmelding") {
         const soldat = this.finnMål(klokkeTilRad(k.retning), k.avstand);
         if (soldat) this.leggPå(soldat);
       }
-      this.svar("lader", rand(300, 500));
+      this.svar(this.opptatt === "pipe" ? "opptatt_pipe" : "lader", rand(300, 500));
       return;
     }
     switch (k.type) {
@@ -121,6 +131,7 @@ export class Skytter {
         this.stoppIld();
         this.tilstand = "virkning";
         this.virkningssalver = 0;
+        this.virkningMaks = this.doktrine.virkning.byger[0] + Math.floor(Math.random() * (this.doktrine.virkning.byger[1] - this.doktrine.virkning.byger[0] + 1));
         this.svar("på", rand(300, 500));
         this.etter(rand(500, 800), () => this.salve());
         break;
@@ -184,6 +195,14 @@ export class Skytter {
         this.etter(rand(600, 900), () => this.salve());
         break;
       }
+      case "lad_om":
+        if (this.opptatt) { this.svar(this.opptatt === "pipe" ? "opptatt_pipe" : "lader", rand(300, 500)); break; }
+        this.ladOm("lad_om");
+        break;
+      case "pipebytte":
+        if (this.opptatt) { this.svar(this.opptatt === "pipe" ? "opptatt_pipe" : "lader", rand(300, 500)); break; }
+        this.byttPipe(false);
+        break;
       case "stans":
         this.stoppIld();
         this.tilstand = this.sikte ? "har_mål" : "klar";
@@ -202,10 +221,12 @@ export class Skytter {
     const virkning = this.tilstand === "virkning";
     const antall = Math.round(rand(...(virkning ? VIRKNING_SKUDD : INNSKYTING_SKUDD)));
     this.våpen.salve({ x: avstand * Math.sin(vinkel), z: avstand * Math.cos(vinkel) }, antall);
-    if (virkning && ++this.virkningssalver < MAKS_VIRKNINGSSALVER) {
+    if (virkning && ++this.virkningssalver < this.virkningMaks) {
       this.etter(rand(1800, 2800), () => this.salve());
     } else if (virkning) {
+      // Ferdig med bygene: vent på melding, og be om nedslag hvis den ikke kommer
       this.tilstand = "har_mål";
+      this.ventPåNedslag(antall * 60000 / AKTIVT.kadens);
     } else {
       this.ventPåMelding(antall * 60000 / AKTIVT.kadens);
     }
@@ -221,6 +242,18 @@ export class Skytter {
       this.svar("spør_korreksjon", 0);
       this.venteTimer = setTimeout(() => { this.venteTimer = null; this.salve(); }, rand(...v.skyt_igjen_etter_s) * 1000);
     }, bygeMs + rand(...v.spør_etter_s) * 1000);
+  }
+
+  /** Etter «PÅ»-bygene: «Meld nedslag!» hvis nr. 2 ikke sier noe (høyst et par ganger). */
+  ventPåNedslag(bygeMs, gang = 0) {
+    const v = this.doktrine.virkning;
+    this.avbrytVenting();
+    if (gang >= v.maks_spørsmål) return;
+    const ventS = gang === 0 ? v.spør_etter_s : v.spør_igjen_etter_s;
+    this.venteTimer = setTimeout(() => {
+      this.svar("spør_nedslag", 0);
+      this.ventPåNedslag(0, gang + 1);
+    }, bygeMs + rand(...ventS) * 1000);
   }
 
   avbrytVenting() {
@@ -367,20 +400,45 @@ export class Skytter {
   }
 
   /** Båndet/kassen er tom: stans, lad om og meld klar. */
-  tomt() {
-    if (this.lader) return;
+  /** Bakoverkompatibelt navn: lader eller bytter pipe. */
+  get lader() { return !!this.opptatt; }
+
+  /** Båndet/kassen er tom: stans, lad om og meld klar. */
+  tomt() { this.ladOm("tomt"); }
+
+  /** Lad om (tomt, eller på kommando «Lad om!»). */
+  ladOm(frase = "lad_om") {
+    if (this.opptatt) return;
     this.stoppIld();
-    this.lader = true;
-    this.påLading(true);
-    this.svar("tomt", rand(200, 400));
+    this.opptatt = "lader";
+    this.påLading(true, frase === "tomt" ? "tomt" : "lader");
+    this.svar(frase, rand(200, 400));
     clearTimeout(this.ladeTimer);
     this.ladeTimer = setTimeout(() => {
       this.våpen?.ladOm();
-      this.lader = false;
-      this.tilstand = this.sikte ? "har_mål" : "klar";
-      this.påLading(false);
-      this.svar("klar", 0);
+      this.ferdig();
     }, rand(...(AKTIVT.omlading_s ?? [8, 12])) * 1000);
+  }
+
+  /** Pipebytte: nr. 2 meldte klar (selv = false), eller skytteren må selv fordi pipa er for varm. */
+  byttPipe(selv = false) {
+    if (this.opptatt) return;
+    this.stoppIld();
+    this.opptatt = "pipe";
+    this.påLading(true, "pipe");
+    this.svar(selv ? "pipebytte" : "bytter_pipe", rand(150, 400));
+    clearTimeout(this.ladeTimer);
+    this.ladeTimer = setTimeout(() => {
+      this.våpen?.pipebytte();
+      this.ferdig();
+    }, rand(...(AKTIVT.pipe?.byttetid_s ?? [6, 9])) * 1000);
+  }
+
+  ferdig() {
+    this.opptatt = null;
+    this.tilstand = this.sikte ? "har_mål" : "klar";
+    this.påLading(false);
+    this.svar("klar", 0);
   }
 
   stoppIld() {
