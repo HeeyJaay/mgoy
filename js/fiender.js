@@ -289,7 +289,7 @@ export class Fiender {
       const q = p.punkt(s.x, 0, s.z);
       if (!q) continue;
       const fot = tilSkjerm(q.x, q.y);
-      const ekte = p.f / s.z * skala;                      // piksler per meter
+      const ekte = p.skalaVed(s.x, s.z) * skala;                     // piksler per meter
       const k = this.forstørr ? Math.max(ekte, MIN_PX / 1.75) : ekte;
       this.oppdaterFarger(s, dis);
       const F = s.farger;
@@ -312,7 +312,7 @@ export class Fiender {
       // Skygge på bakken (sola fra venstre og ovenfra; bakken ses svært flatt fra vår høyde)
       const ligger = s.pose.hode[1] < 0.6;
       const bredde = ligger ? 0.75 : 0.45;
-      const flat = Math.max(0.04, p.kamerahøyde / s.z);
+      const flat = Math.max(0.04, p.kamerahøyde / Math.hypot(s.x, s.z));
       g.fillStyle = `rgba(0,0,0,${s.modus === "død" ? 0.25 : 0.22})`;
       g.beginPath();
       g.ellipse(fot.x + 0.25 * k, fot.y + 0.5 * flat * k, Math.max(0.8, (bredde + 0.3) * k), Math.max(0.4, (ligger ? 1.4 : 0.5) * flat * k), 0, 0, Math.PI * 2);

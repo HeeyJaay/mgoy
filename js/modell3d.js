@@ -25,6 +25,7 @@ uniform vec3 uMunning;
 uniform vec4 uProj;
 uniform vec2 uStr;
 uniform vec2 uDybde;
+uniform vec2 uVri;
 varying vec3 vNor;
 varying vec3 vVerden;
 varying float vMat;
@@ -35,11 +36,14 @@ void main() {
   vUV = aUV;
   vec3 lok = iA * aPos.x + iB * aPos.y + iC * aPos.z + iT;
   vec3 w = uMunning + uRot * lok;
-  float z = w.z;
+  // Panorama: kameraet dreies mot retningen modellen ligger i (uVri = cos, sin), så hullkameraet
+  // stemmer med panoramaets projeksjon rundt modellen
+  vec3 c = vec3(w.x * uVri.x - w.z * uVri.y, w.y, w.x * uVri.y + w.z * uVri.x);
+  float z = c.z;
   float B = uProj.z;
   gl_Position = vec4(
-    (2.0 * uProj.x / uStr.x - 1.0) * z + 2.0 * B * w.x / uStr.x,
-    (1.0 - 2.0 * uProj.y / uStr.y) * z - 2.0 * B * (uProj.w - w.y) / uStr.y,
+    (2.0 * uProj.x / uStr.x - 1.0) * z + 2.0 * B * c.x / uStr.x,
+    (1.0 - 2.0 * uProj.y / uStr.y) * z - 2.0 * B * (uProj.w - c.y) / uStr.y,
     uDybde.x * z - uDybde.y,
     z);
   vNor = uRot * (iA * aNor.x + iB * aNor.y + iC * aNor.z);
@@ -143,7 +147,7 @@ class VåpenModell {
     this.loc = {};
     for (const a of ["aPos", "aNor", "aMat", "aUV", "iA", "iB", "iC", "iT", "iFlagg"]) this.loc[a] = gl.getAttribLocation(prog, a);
     this.u = {};
-    for (const navn of ["uRot", "uMunning", "uProj", "uStr", "uDybde", "uKamera", "uSol", "uGlod", "uSone", "uTekstur", "uHull", "uHullZ"]) this.u[navn] = gl.getUniformLocation(prog, navn);
+    for (const navn of ["uRot", "uMunning", "uProj", "uStr", "uDybde", "uKamera", "uSol", "uGlod", "uSone", "uTekstur", "uHull", "uHullZ", "uVri"]) this.u[navn] = gl.getUniformLocation(prog, navn);
     this.sikte = meta.sikte ?? null; // optikkens akse {x, y, zBak, zFram} i modellkoordinater
 
     const indeks = buf("indeks");
@@ -245,8 +249,11 @@ class VåpenModell {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
     // Bildets origo og skala i CSS-piksler (samme som tilSkjerm i ui.js)
-    const o = v.tilSkjerm(0, 0), B = s * p.f;
-    const proj = (r) => gl.uniform4f(this.u.uProj, o.x + s * p.xC + r.x, o.y + s * p.horisontY + r.y, B, p.kamerahøyde);
+    // Panorama: hullkamera rettet mot modellens retning θ0 (bildekolonnen xC + f·θ0)
+    const θ0 = p.panorama ? Math.atan2(m.x, m.z) : 0;
+    const o = v.tilSkjerm(p.xC + p.f * θ0, p.horisontY), B = s * p.f;
+    const proj = (r) => gl.uniform4f(this.u.uProj, o.x + r.x, o.y + r.y, B, p.kamerahøyde);
+    gl.uniform2f(this.u.uVri, Math.cos(θ0), Math.sin(θ0));
     const ce = Math.cos(el), se = Math.sin(el), ca = Math.cos(az), sa = Math.sin(az);
     let rot = [ca, 0, -sa, -se * sa, ce, -se * ca, ce * sa, se, ce * ca]; // kolonner: side, opp, framover
     if (rull) { // vri om løpets akse (kant)

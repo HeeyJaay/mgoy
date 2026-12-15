@@ -36,6 +36,7 @@
   <main class="hoved">
     <div class="scene">
       <canvas id="scene"></canvas>
+      <div id="kart" class="kart" hidden></div>
       <div id="hint" class="hint" hidden></div>
       <div id="sceneknapper" class="sceneknapper" hidden>
         <button class="knapp aktiv" id="se-rundt" title="Hold høyre museknapp og dra for å se rundt · venstreklikk for å peke">👀 Se rundt</button>
@@ -43,6 +44,9 @@
         <button class="knapp" id="skisse" title="Kart ovenfra med grunnpunktene">🗺 Skisse</button>
         <button class="knapp" id="hk416" title="Nr. 2 dekker med HK416 (kommer opp av seg selv når MG-en lader)">🎯 HK416</button>
         <button class="knapp" id="kikkert-zoom" hidden>4×</button>
+        <button class="knapp" id="vr" title="Se scenen i VR-briller (Meta Quest) – eller som 360°-visning i nettleseren" hidden>🥽 VR</button>
+        <button class="knapp" id="pano-venstre" title="Snu deg mot venstre i panoramaet" hidden>◀ Snu</button>
+        <button class="knapp" id="pano-høyre" title="Snu deg mot høyre i panoramaet" hidden>Snu ▶</button>
       </div>
     </div>
 
@@ -59,18 +63,30 @@
           <input type="file" id="opplasting" accept="image/*" hidden>
         </label>
         <button class="knapp stor" id="demo">⛰ Bruk demobilde</button>
+        <button class="knapp stor" id="demo-pano">🌐 Demo-panorama (360°)</button>
         <p class="info">Ta bildet stående, rett fram mot terrenget, med telefonen/nettbrettet holdt vannrett.
           Midten av bildet blir klokka 12.</p>
+        <p class="info"><b>Panorama:</b> Last opp et 360°-bilde (2:1, fra 360-kamera eller Street View-appen) eller et
+          bredt mobilpanorama. Typen gjenkjennes automatisk og kan endres under Kalibrer. I panoramaet velger du selv
+          hvor klokka 12 er.</p>
       </section>
 
       <!-- 2 KALIBRER -->
       <section data-panel="kalibrer">
         <h2>Kalibrering</h2>
+        <label class="glider">Bildetype
+          <select id="bildetype" class="tekstfelt">
+            <option value="pinhole">Vanlig bilde</option>
+            <option value="sylinder">Mobilpanorama (sylindrisk)</option>
+            <option value="equirekt">360°-panorama (equirektangulært)</option>
+          </select>
+        </label>
         <div class="steg">
           <button class="knapp" data-steg="horisont">① Horisont</button>
           <button class="knapp" data-steg="ref">② Kjent avstand</button>
           <button class="knapp" data-steg="kontroll">③ Kontroll</button>
           <button class="knapp" data-steg="grunnpunkter">④ Grunnpunkter</button>
+          <button class="knapp" data-steg="kart">⑤ Kart / GPS</button>
         </div>
 
         <div data-stegpanel="horisont">
@@ -80,11 +96,20 @@
             <button class="knapp" id="horisont-opp">▲ Opp</button>
             <button class="knapp" id="horisont-ned">▼ Ned</button>
           </div>
+          <div id="pano-klokke" hidden>
+            <p class="info">Snu deg i panoramaet (◀ ▶ nede til venstre, eller hold høyre museknapp og dra) til
+              hovedretningen er midt i bildet, og trykk:</p>
+            <button class="knapp" id="sett-klokke12">🎯 Klokka 12 = midt i bildet</button>
+          </div>
           <button class="knapp primær" data-gå-steg="ref">Neste</button>
         </div>
 
         <div data-stegpanel="ref">
           <p class="info">Trykk på et punkt på bakken med kjent avstand, og velg avstanden.</p>
+          <div id="ref-kart-seksjon" hidden>
+            <div class="etikett">Avstand fra kartet <span class="forklaring">(velg, og trykk på foten av punktet i bildet)</span></div>
+            <div class="rutenett r2" id="ref-kart"></div>
+          </div>
           <div class="rutenett" id="ref-hurtig"></div>
           <div class="rad tall">
             <button class="knapp" id="ref-minus">−</button>
@@ -96,7 +121,7 @@
 
         <div data-stegpanel="kontroll">
           <p class="info">Trykk i bildet for å se avstand og retning. En målskive (1×1,8 m) vises i riktig størrelse.</p>
-          <label class="glider">Kameraets synsfelt: <b id="fov-verdi">66°</b>
+          <label class="glider" id="fov-glider"><span id="fov-navn">Kameraets synsfelt</span>: <b id="fov-verdi">66°</b>
             <input type="range" id="fov" min="20" max="100" step="1" value="66">
           </label>
           <label class="avkrysning"><input type="checkbox" id="vis-linjer" checked> Vis avstandslinjer og klokkeretninger</label>
@@ -112,6 +137,24 @@
           <input type="text" id="gp-navn" class="tekstfelt" placeholder="Navn, f.eks. Stor stein" maxlength="40">
           <ol class="gp-liste" id="gp-liste"></ol>
           <button class="knapp primær stor" data-modus-gå="øv">Ferdig – start øving</button>
+        </div>
+
+        <div data-stegpanel="kart">
+          <p class="info">Angi hvor bildet er tatt og hvilken retning som er klokka 12. Trykk i kartet for å legge
+            inn grunnpunkter – de plasseres da i bildet ut fra retning og avstand fra kamerastedet.</p>
+          <div class="etikett">Kamerasted (GPS)</div>
+          <input type="text" id="kart-sted" class="tekstfelt" inputmode="decimal" placeholder="Breddegrad, lengdegrad – f.eks. 59.7441, 10.2045">
+          <div class="rad">
+            <button class="knapp" id="kart-velg-sted">📍 Velg i kartet</button>
+            <button class="knapp" id="kart-min-pos">📡 Min posisjon</button>
+          </div>
+          <label class="glider">Retning til klokka 12: <b id="kart-retning-verdi">–</b>
+            <input type="range" id="kart-retning" min="0" max="359" step="1" value="0">
+          </label>
+          <button class="knapp" id="kart-retning-gp" title="Bruker grunnpunkter som er plassert både i kartet og i bildet">🧭 Rett inn etter grunnpunkter i bildet</button>
+          <input type="text" id="kart-gp-navn" class="tekstfelt" placeholder="Navn på nytt grunnpunkt (trykk så i kartet)" maxlength="40">
+          <p class="info liten-info" id="kart-status"></p>
+          <button class="knapp primær" data-gå-steg="grunnpunkter">Se grunnpunktene i bildet</button>
         </div>
 
         <div id="kal-status" class="status"></div>

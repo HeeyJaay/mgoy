@@ -147,3 +147,21 @@ body { display: flex; flex-direction: column; }
 .gp-liste li small { color: #666; font-size: 13px; }
 .gp-liste .knapp.aktiv { background: var(--primær); color: #000; }
 .sceneknapper .knapp[hidden] { display: none; }
+[hidden] { display: none !important; }
+
+/* Kart (Kalibrer ⑤) */
+.kart { position: absolute; inset: 0; z-index: 2; background: #ddd; }
+.kart-kamera { font-size: 26px; line-height: 34px; text-align: center; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
+.kart-pil { background: #ffd400; border: 3px solid #000; border-radius: 50%; font: 800 14px/28px system-ui; text-align: center; color: #000; cursor: grab; }
+.kart-ring { font: 600 11px system-ui; color: #333; white-space: nowrap; text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
+.kart-gp { overflow: visible; }
+.kart-gp .prikk { position: absolute; left: 0; top: 0; width: 12px; height: 12px; border-radius: 50%; background: #8c3b2e; border: 2px solid #000; }
+.kart-gp.beregnet .prikk { background: #fff; border-style: dashed; }
+.kart-gp.valgt .prikk { background: #ffd400; }
+.kart-gp .navn { position: absolute; left: 18px; top: -3px; white-space: nowrap; font: 700 14px system-ui; color: #111;
+  text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; }
+.kart-gp .navn small { font-weight: 500; color: #444; }
+
+/* VR / 360°-forhåndsvisning */
+.vr-lerret { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; touch-action: none; display: block; cursor: grab; }
+.sceneknapper, .hint { z-index: 3; }

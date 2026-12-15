@@ -3,7 +3,8 @@
 //
 // Et grunnpunkt kan være plassert i BILDET (u, v = bildekoordinater / bildestørrelse), i SKISSEN
 // (sx = side, sz = avstand i meter, sett ovenfra), eller begge. Mangler den ene, regnes den ut fra den
-// andre gjennom kalibreringen (flatt terreng). Lagres per terrengbilde i nettleseren.
+// andre gjennom kalibreringen (flatt terreng). Et punkt fra KARTET (lat, lon) får skisseposisjonen regnet
+// ut fra kamerasted og retning (kart.js). Lagres per terrengbilde i nettleseren.
 
 const NØKKEL = "mgoy.grunnpunkter";
 const nyId = () => crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -51,6 +52,40 @@ export class Grunnpunkter {
     if (gp) { gp.sx = x; gp.sz = z; if (lagre) this.lagre(); }
   }
 
+  /**
+   * Nytt grunnpunkt plassert i kartet. Skisseposisjonen (meter) regnes ut fra kamerasted og retning
+   * (oppsett = Kartoppsett), så punktet også havner riktig i bildet.
+   */
+  leggTilKart(navn, lat, lon, oppsett) {
+    const gp = { id: nyId(), navn, lat, lon };
+    if (oppsett?.klar) Object.assign(gp, this.lokal(gp, oppsett));
+    this.liste.push(gp);
+    this.lagre();
+    return gp;
+  }
+
+  settKart(id, lat, lon, oppsett) {
+    const gp = this.finn(id);
+    if (!gp) return;
+    gp.lat = lat; gp.lon = lon;
+    if (oppsett?.klar) Object.assign(gp, this.lokal(gp, oppsett));
+    this.lagre();
+  }
+
+  /** Kamerasted eller retning er endret: regn skisseposisjonen på nytt for alle punkter fra kartet. */
+  oppdaterFraKart(oppsett) {
+    if (!oppsett?.klar) return;
+    for (const gp of this.liste) if (this.harKart(gp)) Object.assign(gp, this.lokal(gp, oppsett));
+    this.lagre();
+  }
+
+  lokal(gp, oppsett) {
+    const q = oppsett.tilLokal(gp.lat, gp.lon);
+    return { sx: q.x, sz: q.z };
+  }
+
+  harKart(gp) { return gp.lat != null && gp.lon != null; }
+
   fjern(id) {
     this.liste = this.liste.filter((g) => g.id !== id);
     this.lagre();
@@ -80,11 +115,11 @@ export class Grunnpunkter {
     return this.harSkisse(gp) ? { x: gp.sx, z: gp.sz } : null;
   }
 
-  /** Punkt i skissen {x, z}: skisseplasseringen, ellers regnet ut fra bildet. */
-  skissepunkt(gp, p) {
+  /** Punkt i skissen {x, z}: skisseplasseringen, ellers regnet ut fra bildet. bak = også bak oss (panorama). */
+  skissepunkt(gp, p, bak = false) {
     if (this.harSkisse(gp)) return { x: gp.sx, z: gp.sz };
     if (!this.harBilde(gp)) return null;
-    const r = p.tilBakke(gp.u * p.bredde, gp.v * p.høyde);
+    const r = p.tilBakke(gp.u * p.bredde, gp.v * p.høyde, { bak });
     return r ? { x: r.sideavvik, z: r.avstand } : null;
   }
 

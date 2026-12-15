@@ -9,6 +9,8 @@ import { startForbedringer } from "./forbedringer.js";
 import { Fiender, tegnStartlinje } from "./fiender.js";
 import { lastVåpenmodell } from "./modell3d.js";
 import { Grunnpunkter } from "./grunnpunkter.js";
+import { Kartoppsett, KartVisning, lesKoordinater } from "./kart.js";
+import { VR } from "./vr.js";
 import { VÅPEN, AKTIVT, velgVåpen, velgAmmo } from "./ballistikk.js";
 import { AMMO } from "./granater.js";
 
@@ -19,6 +21,8 @@ const doktrine = await (await fetch("data/doktrine.json")).json();
 const buss = new Kommandobuss(doktrine);
 const terreng = new Terreng();
 const grunnpunkter = new Grunnpunkter();
+const kartoppsett = new Kartoppsett();
+let vr = null, vrStøttet = false; // VR-modulen (settes opp lenger ned)
 const lyd = new Lyd();
 const våpen = new Vapen({ perspektiv: () => terreng.perspektiv, lyd, underlag: (x, z) => terreng.bakkefarge(x, z) });
 const fiender = new Fiender({
@@ -50,6 +54,10 @@ const tilstand = {
   skisse: { på: false, maksM: null, plasser: null },
   // HK416 (nr. 2 dekker mens MG-en lader): sikte = rødpunktet i CSS-piksler på lerretet
   rifle: { på: false, mag: 30, byttTil: 0, sikte: null, rekyl: 0 },
+  // Panorama: midten av utsnittet (bildepiksler) når man ikke ser rundt i Øv (Kalibrer, Øv uten «Se rundt»)
+  pano: { cx: null, cy: null },
+  kart: { velgSted: false },
+  refGp: null,          // grunnpunkt (fra kartet) som brukes som kjent avstand i Kalibrer ②
 };
 
 // ---------------------------------------------------------------- canvas/visning
@@ -60,25 +68,47 @@ let vis = fit;                                   // gjeldende visning (= fit, el
 const KIKKERT_ZOOM = [2, 4, 8, 12];
 const kikkertAktiv = () => tilstand.kikkert.på && tilstand.modus === "øv" && !!terreng.bilde;
 const blikkAktiv = () => tilstand.blikk.på && tilstand.modus === "øv" && !!terreng.bilde && !kikkertAktiv();
+const erPanorama = () => !!terreng.perspektiv?.panorama;
+const omløp = () => !!terreng.perspektiv?.omløp;
 function oppdaterVis() {
   if (kikkertAktiv()) {
     const k = tilstand.kikkert, s = fit.s * k.zoom;
     vis = { s, ox: fit.b / 2 - k.cx * s, oy: fit.h / 2 - k.cy * s, b: fit.b, h: fit.h };
   } else if (blikkAktiv()) {
     const bl = tilstand.blikk, s = fit.s * bl.zoom;
-    if (bl.cx === null) { bl.cx = bl.målX = terreng.bilde.width / 2; bl.cy = bl.målY = terreng.bilde.height / 2; }
+    if (bl.cx === null) {
+      const pc = erPanorama() ? panoSenter() : { x: terreng.bilde.width / 2, y: terreng.bilde.height / 2 };
+      bl.cx = bl.målX = pc.x; bl.cy = bl.målY = pc.y;
+    }
     const c = begrensBlikk(bl.cx, bl.cy, s);
     vis = { s, ox: fit.b / 2 - c.x * s, oy: fit.h / 2 - c.y * s, b: fit.b, h: fit.h };
+  } else if (erPanorama()) {
+    const c = begrensBlikk(panoSenter().x, panoSenter().y, fit.s);
+    vis = { s: fit.s, ox: fit.b / 2 - c.x * fit.s, oy: fit.h / 2 - c.y * fit.s, b: fit.b, h: fit.h };
   } else vis = fit;
+  // Midten av utsnittet i bildepiksler (for omløp i 360°-panorama)
+  vis.cx = (vis.b / 2 - vis.ox) / vis.s;
 }
-/** Hold blikkets senter slik at utsnittet ikke går utenfor bildet. */
+/** Panorama: midten av utsnittet når man ikke ser rundt. Starter på klokka 12, litt under horisonten. */
+function panoSenter() {
+  const pa = tilstand.pano, p = terreng.perspektiv;
+  if (pa.cx === null) { pa.cx = p.xC; pa.cy = p.horisontY + 0.18 * fit.h / (fit.s || 1); }
+  return { x: pa.cx, y: pa.cy };
+}
+/** Hold blikkets senter slik at utsnittet ikke går utenfor bildet (360°-panorama går rundt sideveis). */
 function begrensBlikk(cx, cy, s) {
   const { width: B, height: H } = terreng.bilde;
   const hx = fit.b / 2 / s, hy = fit.h / 2 / s;
   return {
-    x: B <= 2 * hx ? B / 2 : Math.max(hx, Math.min(B - hx, cx)),
+    x: omløp() ? cx : B <= 2 * hx ? B / 2 : Math.max(hx, Math.min(B - hx, cx)),
     y: H <= 2 * hy ? H / 2 : Math.max(hy, Math.min(H - hy, cy)),
   };
+}
+/** Skjermrektangelet bildet dekker (360°-panorama: hele bredden). */
+function ramme() {
+  const { width: B, height: H } = terreng.bilde;
+  const topp = vis.oy, bunn = vis.oy + H * vis.s;
+  return omløp() ? { venstre: 0, høyre: vis.b, topp, bunn } : { venstre: vis.ox, høyre: vis.ox + B * vis.s, topp, bunn };
 }
 let skitten = true;
 const tegnPåNytt = () => { skitten = true; };
@@ -93,6 +123,8 @@ function tilpassStørrelse() {
   if (terreng.bilde) {
     const { width: iw, height: ih } = terreng.bilde;
     fit.s = Math.min(r.width / iw, r.height / ih);
+    // Panorama: vis ca. 100° i bredden (eller hele bildet om det er smalere)
+    if (terreng.perspektiv?.panorama) fit.s = Math.max(fit.s, r.width / (terreng.perspektiv.f * 100 * Math.PI / 180));
     fit.ox = (r.width - iw * fit.s) / 2;
     fit.oy = (r.height - ih * fit.s) / 2;
   }
@@ -101,7 +133,11 @@ function tilpassStørrelse() {
 }
 new ResizeObserver(tilpassStørrelse).observe(lerret);
 
-const tilSkjerm = (x, y) => ({ x: vis.ox + x * vis.s, y: vis.oy + y * vis.s });
+/** Bildepunkt -> skjerm. I 360°-panorama velges kopien av punktet nærmest midten av utsnittet. */
+const tilSkjerm = (x, y) => {
+  if (omløp()) { const B = terreng.bilde.width; x += B * Math.round((vis.cx - x) / B); }
+  return { x: vis.ox + x * vis.s, y: vis.oy + y * vis.s };
+};
 const tilBildekoord = (ev) => {
   oppdaterVis();
   const r = lerret.getBoundingClientRect();
@@ -109,7 +145,15 @@ const tilBildekoord = (ev) => {
 };
 
 function løkke() {
-  const nå = performance.now();
+  steg(performance.now());
+  if (skitten) { skitten = false; tegn(); }
+  requestAnimationFrame(løkke);
+}
+
+/** Oppdater simulatoren til tiden nå. Kalles også fra VR-løkka (der står nettleserens vanlige løkke stille). */
+function steg(nå) {
+  if (steg.sist === nå) return;
+  steg.sist = nå;
   if (våpen.oppdater(nå)) skitten = true;
   if (fiender.oppdater(nå, våpen.skudd)) skitten = true;
   if (fiender.soldater.length && nå - (løkke.statusT ?? 0) > 500) { løkke.statusT = nå; oppdaterFiendeStatus(); }
@@ -131,8 +175,6 @@ function løkke() {
     if (tilstand.hånd.ned && nå - tilstand.hånd.ned > HÅND_MS) tilstand.hånd = null;
   }
   if (tilstand.gp.vis.length && nå > tilstand.gp.visTil) { tilstand.gp.vis = []; skitten = true; }
-  if (skitten) { skitten = false; tegn(); }
-  requestAnimationFrame(løkke);
 }
 
 function tegn() {
@@ -150,11 +192,15 @@ function tegn() {
     if (tilstand.boble) tegnBoble(tilstand.boble.tekst);
     return;
   }
-  g.drawImage(terreng.bilde, vis.ox, vis.oy, terreng.bilde.width * vis.s, terreng.bilde.height * vis.s);
+  const bw = terreng.bilde.width * vis.s, bh = terreng.bilde.height * vis.s;
+  if (omløp()) {
+    for (let k = Math.floor(-vis.ox / bw); vis.ox + k * bw < vis.b; k++) g.drawImage(terreng.bilde, vis.ox + k * bw, vis.oy, bw, bh);
+  } else g.drawImage(terreng.bilde, vis.ox, vis.oy, bw, bh);
 
+  const R = ramme();
   g.save();
   g.beginPath();
-  g.rect(vis.ox, vis.oy, terreng.bilde.width * vis.s, terreng.bilde.height * vis.s);
+  g.rect(R.venstre, R.topp, R.høyre - R.venstre, R.bunn - R.topp);
   g.clip();
 
   if (tilstand.modus === "kalibrer") {
@@ -165,7 +211,7 @@ function tegn() {
     if (tilstand.kalSteg === "grunnpunkter" && p.kalibrert) tegnGrunnpunkter(p, grunnpunkter.liste, tilstand.skisse.plasser?.id ?? null);
   }
   if (tilstand.modus === "øv" && p.kalibrert) {
-    const v = { g, p, tilSkjerm, s: vis.s, nå: performance.now() };
+    const v = { g, p, tilSkjerm, s: vis.s, nå: performance.now(), ramme: erPanorama() ? { ...R, bunn: Math.min(R.bunn, vis.h) } : null };
     const fl = tilstand.fiende.linje;
     if (fl && (tilstand.fiende.tegner || !fiender.soldater.length)) tegnStartlinje(v, fl.a, fl.b, tilstand.fiende.tegner);
     fiender.tegn(v);
@@ -182,14 +228,21 @@ function tegn() {
 }
 
 function tegnHorisont(p) {
-  const y = tilSkjerm(0, p.horisontY).y;
+  const y = tilSkjerm(0, p.horisontY).y, R = ramme();
   const aktiv = tilstand.kalSteg === "horisont";
   g.strokeStyle = "#000"; g.lineWidth = aktiv ? 7 : 5;
-  g.beginPath(); g.moveTo(vis.ox, y); g.lineTo(vis.b - vis.ox, y); g.stroke();
+  g.beginPath(); g.moveTo(R.venstre, y); g.lineTo(R.høyre, y); g.stroke();
   g.strokeStyle = "#ffd400"; g.lineWidth = aktiv ? 3 : 2;
   g.setLineDash(aktiv ? [] : [12, 8]);
   g.stroke(); g.setLineDash([]);
-  merkelapp("Horisont", vis.ox + 10, y - 8, "left");
+  merkelapp("Horisont", Math.max(R.venstre, 0) + 10, y - 8, "left");
+  // Panorama: markér klokka 12
+  if (p.panorama) {
+    const x = tilSkjerm(p.xC, 0).x;
+    g.strokeStyle = "#000"; g.lineWidth = 5; g.beginPath(); g.moveTo(x, R.topp); g.lineTo(x, R.bunn); g.stroke();
+    g.strokeStyle = "#ffd400"; g.lineWidth = 2; g.setLineDash([10, 6]); g.stroke(); g.setLineDash([]);
+    merkelapp("Klokka 12", x + 8, Math.max(R.topp, 0) + 24, "left");
+  }
 }
 
 function tegnRefpunkt(p) {
@@ -202,26 +255,27 @@ function tegnRutenett(p) {
   g.lineWidth = 1.5;
   g.font = "600 14px system-ui";
   // Avstandslinjer (vannrette)
+  const R = ramme(), høyre = Math.min(R.høyre, vis.b), venstre = Math.max(R.venstre, 0);
   let forrigeY = Infinity;
   for (const d of [50, 100, 150, 200, 300, 400, 500, 600, 800, 1000]) {
-    const y = tilSkjerm(0, p.horisontY + p.k / d).y;
-    if (y > vis.h - vis.oy || y < vis.oy) continue;
+    const y = tilSkjerm(0, p.yForAvstand(d)).y;
+    if (y > R.bunn || y < R.topp) continue;
     if (forrigeY - y < 16) continue; // for tett mot horisonten – hopp over
     forrigeY = y;
     g.strokeStyle = "rgba(255,255,255,.55)";
-    g.beginPath(); g.moveTo(vis.ox, y); g.lineTo(vis.b - vis.ox, y); g.stroke();
-    merkelapp(`${d} m`, vis.b - vis.ox - 8, y - 4, "right", 14);
+    g.beginPath(); g.moveTo(venstre, y); g.lineTo(høyre, y); g.stroke();
+    merkelapp(`${d} m`, høyre - 8, y - 4, "right", 14);
   }
-  // Klokkeretninger (loddrette linjer – konstant retning på flat mark)
+  // Klokkeretninger (loddrette linjer – konstant retning på flat mark). Panorama: hele runden.
   const yTopp = tilSkjerm(0, p.horisontY).y;
-  for (const kl of [9, 10, 11, 12, 1, 2, 3]) {
-    const v = Perspektiv.vinkelForKlokke(kl);
-    if (Math.abs(v) >= 89) continue;
+  for (const kl of p.panorama ? [6, 7, 8, 9, 10, 11, 12, 1, 2, 3, 4, 5] : [9, 10, 11, 12, 1, 2, 3]) {
+    const v = kl === 6 ? 180 : Perspektiv.vinkelForKlokke(kl);
+    if (!p.panorama && Math.abs(v) >= 89) continue;
     const x = tilSkjerm(p.xForVinkel(v), 0).x;
-    if (x < vis.ox || x > vis.b - vis.ox) continue;
+    if (x < venstre || x > høyre) continue;
     g.strokeStyle = kl === 12 ? "rgba(255,212,0,.8)" : "rgba(255,255,255,.45)";
     g.setLineDash([6, 6]);
-    g.beginPath(); g.moveTo(x, yTopp); g.lineTo(x, vis.h - vis.oy); g.stroke();
+    g.beginPath(); g.moveTo(x, yTopp); g.lineTo(x, R.bunn); g.stroke();
     g.setLineDash([]);
     merkelapp(`kl. ${kl}`, x, yTopp - 8, "center", 14);
   }
@@ -231,9 +285,9 @@ function tegnTestpunkt(p) {
   const { x, y } = tilstand.testpunkt;
   const b = p.tilBakke(x, y);
   const q = tilSkjerm(x, y);
-  if (!b) { sikte(q.x, q.y, "#ff5050"); merkelapp("Over horisonten", q.x + 18, q.y - 14, "left"); return; }
+  if (!b) { sikte(q.x, q.y, "#ff5050"); merkelapp(y > p.horisontY ? "Bak skytteren – utenfor sektoren" : "Over horisonten", q.x + 18, q.y - 14, "left"); return; }
   // Målskive 1 × 1,8 m, skalert etter avstand
-  const m = p.skala(b.avstand) * vis.s;
+  const m = p.skalaVed(b.sideavvik, b.avstand) * vis.s;
   const bb = 1 * m, hh = 1.8 * m;
   g.fillStyle = "#e8dcb5"; g.strokeStyle = "#000"; g.lineWidth = 1;
   g.fillRect(q.x - bb / 2, q.y - hh, bb, hh); g.strokeRect(q.x - bb / 2, q.y - hh, bb, hh);
@@ -242,7 +296,7 @@ function tegnTestpunkt(p) {
   sikte(q.x, q.y, "#00e5ff");
   const kl = Perspektiv.klokke(p.vinkelForX(x));
   const side = Math.round(b.sideavvik);
-  merkelapp(`${Math.round(b.avstand)} m · kl. ${kl} · ${side === 0 ? "midt" : `${Math.abs(side)} m ${side < 0 ? "venstre" : "høyre"}`}`, q.x + 18, q.y + 26, "left");
+  merkelapp(`${Math.round(p.panorama ? b.r : b.avstand)} m · kl. ${kl} · ${side === 0 ? "midt" : `${Math.abs(side)} m ${side < 0 ? "venstre" : "høyre"}`}`, q.x + 18, q.y + 26, "left");
 }
 
 function sikte(x, y, farge) {
@@ -289,7 +343,7 @@ function tegnKikkert(p) {
   }
   // Forstørrelse og avstand midt i kikkerten
   const b = p.tilBakke(tilstand.kikkert.cx, tilstand.kikkert.cy);
-  merkelapp(`${tilstand.kikkert.zoom}×${b ? ` · ${Math.round(b.avstand / 10) * 10} m` : ""}`, cx, cy - r + 26, "center", 16);
+  merkelapp(`${tilstand.kikkert.zoom}×${b ? ` · ${Math.round(b.r / 10) * 10} m` : ""}`, cx, cy - r + 26, "center", 16);
   g.restore();
 }
 
@@ -562,7 +616,23 @@ function settSkisse(på) {
 }
 
 // ---------------------------------------------------------------- pekerhendelser
-let drar = false;
+let drar = false, panoDra = null;
+/** Hold panoramautsnittet innenfor bildet loddrett (og sideveis når det ikke går rundt). */
+function begrensPano() {
+  const pa = tilstand.pano, c = begrensBlikk(pa.cx, pa.cy, fit.s);
+  pa.cx = c.x; pa.cy = c.y;
+}
+/** Snu i panoramaet: grader (+ = høyre). Gjelder utsnittet som vises nå. */
+function snuPano(grader) {
+  const p = terreng.perspektiv; if (!p?.panorama) return;
+  const dx = p.f * grader * Math.PI / 180;
+  if (blikkAktiv()) { const bl = tilstand.blikk; bl.målX = (bl.målX ?? bl.cx) + dx; if (!omløp()) { const c = begrensBlikk(bl.målX, bl.målY, fit.s * bl.zoom); bl.målX = c.x; } }
+  else if (kikkertAktiv()) settKikkertSenter(tilstand.kikkert.cx + dx, tilstand.kikkert.cy);
+  else { panoSenter(); tilstand.pano.cx += dx; begrensPano(); }
+  tegnPåNytt();
+}
+$("#pano-venstre").addEventListener("click", () => snuPano(-30));
+$("#pano-høyre").addEventListener("click", () => snuPano(30));
 lerret.addEventListener("pointerdown", (ev) => {
   if (!terreng.bilde) return;
   if (skisseAktiv()) { skisseNed(ev); return; }
@@ -575,10 +645,12 @@ lerret.addEventListener("pointerdown", (ev) => {
   }
   if (tilstand.modus !== "kalibrer") return;
   lerret.setPointerCapture(ev.pointerId);
+  if (erPanorama() && ev.pointerType === "mouse" && ev.button === 2) { panoDra = { x: ev.clientX, y: ev.clientY, ...panoSenter() }; return; }
   drar = true;
   håndterPeker(ev, true);
 });
 lerret.addEventListener("pointermove", (ev) => {
+  if (panoDra) { const pa = tilstand.pano; pa.cx = panoDra.cx - (ev.clientX - panoDra.x) / vis.s; pa.cy = panoDra.cy - (ev.clientY - panoDra.y) / vis.s; begrensPano(); tegnPåNytt(); }
   if (drar) håndterPeker(ev, false);
   if (linjeDrar) flyttLinje(ev);
   if (panorering) panorer(ev);
@@ -588,14 +660,14 @@ lerret.addEventListener("pointermove", (ev) => {
 });
 // Høyre museknapp brukes til å se rundt – ingen kontekstmeny over bildet
 lerret.addEventListener("contextmenu", (ev) => ev.preventDefault());
-const slipp = (ev) => { if (skisseDra) { skisseOpp(ev); return; } if (blikkDra) { avsluttBlikk(ev); return; } if (panorering) { avsluttPanorering(ev); return; } if (linjeDrar) { avsluttLinje(); return; } if (drar) { drar = false; terreng.perspektiv.lagre(terreng.bildeId); oppdaterKalStatus(); } };
+const slipp = (ev) => { if (panoDra) { panoDra = null; return; } if (skisseDra) { skisseOpp(ev); return; } if (blikkDra) { avsluttBlikk(ev); return; } if (panorering) { avsluttPanorering(ev); return; } if (linjeDrar) { avsluttLinje(); return; } if (drar) { drar = false; terreng.perspektiv.lagre(terreng.bildeId); oppdaterKalStatus(); } };
 lerret.addEventListener("pointerup", slipp);
 lerret.addEventListener("pointercancel", slipp);
 
 function håndterPeker(ev, første) {
   const p = terreng.perspektiv;
   const b = tilBildekoord(ev);
-  b.x = Math.max(0, Math.min(p.bredde, b.x));
+  if (!p.omløp) b.x = Math.max(0, Math.min(p.bredde, b.x));
   b.y = Math.max(0, Math.min(p.høyde, b.y));
   switch (tilstand.kalSteg) {
     case "horisont":
@@ -604,6 +676,7 @@ function håndterPeker(ev, første) {
     case "ref":
       if (b.y <= p.horisontY + 2) { if (første) visHint("Punktet må være under horisonten", 1800); return; }
       p.ref = { x: b.x, y: b.y, avstand: tilstand.refAvstand };
+      if (tilstand.refGp) { grunnpunkter.settBilde(tilstand.refGp, b.x, b.y, p); visGrunnpunktliste(); }
       break;
     case "kontroll":
       tilstand.testpunkt = b;
@@ -665,9 +738,9 @@ function pek(b) {
   if (!p?.kalibrert) return;
   const nå = performance.now();
   tilstand.hånd = { bx: b.x, by: b.y, t0: nå, ned: null };
-  const vinkel = Math.atan((b.x - p.xC) / p.f);
+  const vinkel = p.asimut(b.x);
   const bakke = p.tilBakke(b.x, b.y);
-  buss.send({ type: "så_i_lendet", vinkel: +vinkel.toFixed(4), ...(bakke ? { avstand: Math.round(bakke.avstand) } : {}) });
+  buss.send({ type: "så_i_lendet", vinkel: +vinkel.toFixed(4), ...(bakke ? { avstand: Math.round(p.panorama ? bakke.r : bakke.avstand) } : {}) });
   // Foreslå grunnpunktene nærmest der vi pekte
   tilstand.gp.pekt = { x: b.x, y: b.y };
   visGrunnpunktvalg();
@@ -681,7 +754,7 @@ function pek(b) {
 let panorering = null;
 function settKikkertSenter(x, y) {
   const b = terreng.bilde, k = tilstand.kikkert;
-  k.cx = Math.max(0, Math.min(b.width, x));
+  k.cx = omløp() ? x : Math.max(0, Math.min(b.width, x));
   k.cy = Math.max(0, Math.min(b.height, y));
   tegnPåNytt();
 }
@@ -789,6 +862,7 @@ function settHint() {
     ref: "Trykk på et punkt med kjent avstand",
     kontroll: "Trykk i bildet for å kontrollere avstand",
     grunnpunkter: "Skriv navn og trykk på foten av gjenstanden",
+    kart: kartoppsett.harSted ? "Trykk i kartet for nytt grunnpunkt · dra 📷, pila og punktene" : "Trykk i kartet der bildet er tatt (eller skriv inn GPS-posisjon)",
   };
   if (tilstand.modus === "øv" && tilstand.fiende.tegner) { visHint("Trykk og dra på bakken for å tegne startlinja"); return; }
   if (kikkertAktiv()) { visHint(""); return; }
@@ -814,12 +888,22 @@ function settModus(m) {
     setTimeout(() => visHint("Hold høyre museknapp og dra for å se rundt · venstreklikk i bildet for å peke («Så i lendet»)", 4000), 0);
   }
   oppdaterFaner();
+  oppdaterKart();
   settHint();
   tegnPåNytt();
 }
 function oppdaterSceneknapper() {
   const øv = tilstand.modus === "øv", gpSteg = tilstand.modus === "kalibrer" && tilstand.kalSteg === "grunnpunkter";
-  $("#sceneknapper").hidden = !(øv || gpSteg);
+  const pano = erPanorama() && (øv || (tilstand.modus === "kalibrer" && tilstand.kalSteg !== "kart")) && !tilstand.skisse.på && !tilstand.kikkert.på;
+  $("#sceneknapper").hidden = !(øv || gpSteg || pano);
+  $("#skisse").hidden = !(øv || gpSteg);
+  $("#pano-venstre").hidden = $("#pano-høyre").hidden = !pano;
+  // VR: i Øv. Under forhåndsvisningen vises bare knappen for å lukke den.
+  const iVR = !!vr?.forhånd;
+  if (!øv && iVR) vr.stopp();
+  $("#vr").hidden = !øv;
+  $("#vr").textContent = iVR ? "✕ Lukk VR" : vrStøttetTekst();
+  $("#vr").classList.toggle("aktiv", iVR);
   $("#se-rundt").hidden = !øv || tilstand.skisse.på;
   $("#hk416").hidden = !øv || tilstand.skisse.på;
   $("#kikkert").hidden = !øv || tilstand.skisse.på;
@@ -827,6 +911,7 @@ function oppdaterSceneknapper() {
   else $("#kikkert-zoom").hidden = !tilstand.kikkert.på;
   $("#skisse").classList.toggle("aktiv", tilstand.skisse.på);
   $("#skisse").textContent = tilstand.skisse.på ? "📷 Bilde" : "🗺 Skisse";
+  if (iVR && øv) for (const b of $$("#sceneknapper .knapp")) if (b.id !== "vr") b.hidden = true;
 }
 function settKalSteg(steg) {
   if ((steg === "kontroll" || steg === "grunnpunkter") && !terreng.perspektiv.kalibrert) { visHint("Sett referansepunkt først", 1800); steg = "ref"; }
@@ -834,6 +919,8 @@ function settKalSteg(steg) {
   oppdaterSceneknapper();
   $$("[data-steg]").forEach((b) => b.classList.toggle("valgt", b.dataset.steg === steg));
   $$("[data-stegpanel]").forEach((p) => p.classList.toggle("aktiv", p.dataset.stegpanel === steg));
+  if (steg === "ref") visRefKart();
+  oppdaterKart();
   settHint();
   tegnPåNytt();
 }
@@ -847,14 +934,22 @@ $$("[data-steg]").forEach((b) => b.addEventListener("click", () => settKalSteg(b
 $$("[data-gå-steg]").forEach((b) => b.addEventListener("click", () => settKalSteg(b.dataset.gåSteg)));
 $$("[data-modus-gå]").forEach((b) => b.addEventListener("click", () => settModus(b.dataset.modusGå)));
 
+function vrStøttetTekst() { return vrStøttet ? "🥽 VR" : "🥽 360°"; }
+
 // ---------------------------------------------------------------- terreng-panel
 function nyttTerreng() {
   tilstand.testpunkt = null;
   Object.assign(tilstand.blikk, { cx: null, cy: null, målX: null, målY: null });
   Object.assign(tilstand.gp, { valgt: null, pekt: null, vis: [] });
   Object.assign(tilstand.skisse, { maksM: null, plasser: null });
+  Object.assign(tilstand.pano, { cx: null, cy: null });
+  Object.assign(tilstand.kikkert, { cx: 0, cy: 0 });
+  tilstand.fiende.linje = null;
   tilstand.hånd = null;
   grunnpunkter.last(terreng.bildeId, terreng.standardGrunnpunkter ?? []);
+  kartoppsett.last(terreng.bildeId, standardKart());
+  tilstand.kart.velgSted = false; tilstand.refGp = null;
+  synkKartKontroller();
   visGrunnpunktliste(); visGrunnpunktvalg();
   tilpassStørrelse();
   synkKalKontroller();
@@ -872,6 +967,7 @@ async function fraFil(ev) {
 $("#kamera").addEventListener("change", fraFil);
 $("#opplasting").addEventListener("change", fraFil);
 $("#demo").addEventListener("click", () => { terreng.lastDemo(); nyttTerreng(); });
+$("#demo-pano").addEventListener("click", () => { terreng.lastDemoPanorama(); nyttTerreng(); });
 
 // ---------------------------------------------------------------- kalibrer-panel
 const AVST = doktrine.målmelding.avstand;
@@ -879,6 +975,7 @@ const begrens = (v) => Math.max(AVST.min, Math.min(AVST.maks, v));
 
 function settRefAvstand(v) {
   tilstand.refAvstand = begrens(v);
+  tilstand.refGp = null; velg("#ref-kart", null);
   $("#ref-avstand").textContent = `${tilstand.refAvstand} m`;
   $$("#ref-hurtig .knapp").forEach((b) => b.classList.toggle("valgt", +b.dataset.v === tilstand.refAvstand));
   const p = terreng.perspektiv;
@@ -904,14 +1001,44 @@ $("#fov").addEventListener("input", (e) => {
   terreng.perspektiv.fovGrader = +e.target.value;
   $("#fov-verdi").textContent = `${e.target.value}°`;
   terreng.perspektiv.lagre(terreng.bildeId);
+  if (erPanorama()) tilpassStørrelse(); // brennvidden endres med panoramaets bredde
+  oppdaterKalStatus(); tegnPåNytt();
+});
+$("#bildetype").addEventListener("change", (e) => {
+  terreng.byttType(e.target.value);
+  nyttTerreng();
+  settKalSteg("horisont");
+});
+$("#sett-klokke12").addEventListener("click", () => {
+  const p = terreng.perspektiv; if (!p?.panorama) return;
+  let u = (blikkAktiv() ? tilstand.blikk.cx : panoSenter().x) / p.bredde;
+  if (p.omløp) u -= Math.floor(u);
+  const før = p.xC;
+  p.senterU = Math.max(0, Math.min(1, u));
+  if (kartoppsett.retning != null) {
+    // Klokka 12 flyttes i bildet: kompassretningen til klokka 12 dreies like mye
+    let d = (p.xC - før) / p.f * 180 / Math.PI;
+    d -= 360 * Math.round(d / 360);
+    settKartRetning(kartoppsett.retning + d);
+  }
+  p.lagre(terreng.bildeId);
+  tilstand.fiende.linje = null;
+  visHint("Klokka 12 satt midt i bildet", 1800);
   oppdaterKalStatus(); tegnPåNytt();
 });
 $("#vis-linjer").addEventListener("change", (e) => { tilstand.visLinjer = e.target.checked; tegnPåNytt(); });
 
 function synkKalKontroller() {
   const p = terreng.perspektiv;
+  $("#bildetype").value = p.type;
+  $("#pano-klokke").hidden = !p.panorama;
+  $("#fov-glider").hidden = p.type === "equirekt";
+  $("#fov-navn").textContent = p.panorama ? "Panoramaets bredde" : "Kameraets synsfelt";
+  $("#fov").min = p.panorama ? 60 : 20;
+  $("#fov").max = p.panorama ? 360 : 100;
+  $("#fov").step = p.panorama ? 5 : 1;
   $("#fov").value = p.fovGrader;
-  $("#fov-verdi").textContent = `${p.fovGrader}°`;
+  $("#fov-verdi").textContent = `${Math.round(p.fovGrader)}°`;
   settRefAvstand(p.ref?.avstand ?? tilstand.refAvstand);
 }
 
@@ -1113,7 +1240,7 @@ const KANT = 0.04;          // rad – rifla holdes litt vridd
 function tegnRifle3d(rf) {
   const p = terreng.perspektiv, si = hk416.sikte;
   const S = rf.sikte, b = { x: (S.x - vis.ox) / vis.s, y: (S.y - vis.oy) / vis.s };
-  const d = [(b.x - p.xC) / p.f, -(b.y - p.horisontY) / p.f, 1];
+  const d = p.stråle(b.x, b.y);
   const k = rf.rekyl;
   const az = Math.atan2(d[0], d[2]), el = Math.atan2(d[1], Math.hypot(d[0], d[2])) + k * 0.06; // rekylen løfter pipa
   const ce = Math.cos(el), se = Math.sin(el), ca = Math.cos(az), sa = Math.sin(az);
@@ -1231,13 +1358,13 @@ function visGrunnpunktliste() {
     const li = document.createElement("li");
     const navn = document.createElement("span");
     const iB = grunnpunkter.harBilde(gp), iS = grunnpunkter.harSkisse(gp);
-    const dB = iB && p?.kalibrert ? p.tilBakke(gp.u * p.bredde, gp.v * p.høyde)?.avstand : null;
+    const dB = iB && p?.kalibrert ? p.tilBakke(gp.u * p.bredde, gp.v * p.høyde)?.r : null;
     const dS = iS ? Math.hypot(gp.sx, gp.sz) : null;
     const m = (d) => `${Math.round(d / 10) * 10} m`;
     navn.innerHTML = "";
     navn.append(gp.navn);
     const info = document.createElement("small");
-    info.textContent = ` · 📷 ${iB ? (dB ? m(dB) : "✓") : "–"} · 🗺 ${iS ? m(dS) : "–"}`;
+    info.textContent = ` · 📷 ${iB ? (dB ? m(dB) : "✓") : "–"} · 🗺 ${iS ? m(dS) : "–"}${grunnpunkter.harKart(gp) ? " · 🌍" : ""}`;
     navn.append(info);
     const plasser = (hvor) => {
       const aktiv = pl?.id === gp.id && pl.hvor === hvor;
@@ -1334,6 +1461,194 @@ $("#se-rundt").addEventListener("click", () => {
   $("#se-rundt").classList.toggle("aktiv", bl.på);
   if (bl.på) visHint("Hold høyre museknapp og dra for å se rundt · venstreklikk for å peke", 2500);
   tegnPåNytt();
+});
+
+// ---------------------------------------------------------------- kart / GPS (Kalibrer ⑤)
+const RAD = Math.PI / 180;
+const norm360 = (g) => ((g % 360) + 360) % 360;
+const kartVisning = new KartVisning($("#kart"), {
+  trykk(lat, lon) {
+    if (tilstand.kart.velgSted || !kartoppsett.harSted) { settKartSted(lat, lon); return; }
+    const felt = $("#kart-gp-navn");
+    const navn = felt.value.trim() || `Grunnpunkt ${grunnpunkter.liste.length + 1}`;
+    grunnpunkter.leggTilKart(navn, lat, lon, kartoppsett);
+    felt.value = "";
+    const pe = kartoppsett.peiling(lat, lon);
+    visHint(`«${navn}» lagt til (${Math.round(pe.avstand)} m)`, 2000);
+    etterGrunnpunktEndring();
+  },
+  flyttSted(lat, lon) { settKartSted(lat, lon, false); },
+  flyttRetning(grader, underveis) {
+    if (underveis) { $("#kart-retning-verdi").textContent = `${Math.round(grader)}°`; return; }
+    settKartRetning(grader);
+  },
+  flyttPunkt(id, lat, lon) { grunnpunkter.settKart(id, lat, lon, kartoppsett); etterGrunnpunktEndring(); },
+  velgPunkt(id) {
+    const gp = grunnpunkter.finn(id); if (!gp) return;
+    const q = grunnpunkter.harKart(gp) ? gp : null;
+    visHint(q && kartoppsett.harSted ? `${gp.navn}: ${Math.round(kartoppsett.peiling(q.lat, q.lon).avstand)} m` : gp.navn, 1800);
+  },
+});
+
+/** Standard kartoppsett fra bildets metadata: GPS-posisjon og kompassretning (EXIF / GPano). */
+function standardKart() {
+  const i = terreng.info ?? {}, p = terreng.perspektiv, ut = {};
+  if (i.gps) { ut.lat = i.gps.lat; ut.lon = i.gps.lon; }
+  if (p.panorama && i.gpano?.retning != null && i.gpano.fullBredde) {
+    // PoseHeadingDegrees gjelder midten av hele panoramaet
+    const gp = i.gpano, sk = p.bredde / (gp.bredde ?? p.bredde), xMidt = (gp.fullBredde / 2 - gp.venstre) * sk;
+    ut.retning = norm360(gp.retning + (p.xC - xMidt) / p.f / RAD);
+  } else if (!p.panorama && i.gps?.retning != null) ut.retning = i.gps.retning;
+  return ut;
+}
+
+function settKartSted(lat, lon, fly = true) {
+  kartoppsett.lat = lat; kartoppsett.lon = lon;
+  kartoppsett.retning ??= 0;
+  tilstand.kart.velgSted = false;
+  kartoppsett.lagre();
+  grunnpunkter.oppdaterFraKart(kartoppsett);
+  synkKartKontroller();
+  if (fly) kartVisning.flyTil(lat, lon);
+  etterGrunnpunktEndring();
+}
+function settKartRetning(grader) {
+  kartoppsett.retning = Math.round(norm360(grader) * 10) / 10;
+  kartoppsett.lagre();
+  grunnpunkter.oppdaterFraKart(kartoppsett);
+  synkKartKontroller();
+  etterGrunnpunktEndring();
+}
+function etterGrunnpunktEndring() {
+  visGrunnpunktliste(); visGrunnpunktvalg(); visRefKart();
+  tegnKart(); settHint(); tegnPåNytt();
+}
+function synkKartKontroller() {
+  const o = kartoppsett;
+  if (document.activeElement !== $("#kart-sted")) $("#kart-sted").value = o.harSted ? `${o.lat.toFixed(6)}, ${o.lon.toFixed(6)}` : "";
+  $("#kart-retning").value = o.retning ?? 0;
+  $("#kart-retning").disabled = !o.harSted;
+  $("#kart-retning-verdi").textContent = o.retning != null ? `${Math.round(o.retning)}°` : "–";
+  $("#kart-velg-sted").classList.toggle("aktiv", tilstand.kart.velgSted);
+  const iKart = grunnpunkter.liste.filter((gp) => grunnpunkter.harKart(gp)).length;
+  $("#kart-status").textContent = !o.harSted ? "Kamerastedet er ikke satt."
+    : `${iKart} grunnpunkt${iKart === 1 ? "" : "er"} i kartet.` + (terreng.info?.gps ? " Posisjonen er hentet fra bildet." : "");
+}
+const kartAktivt = () => tilstand.modus === "kalibrer" && tilstand.kalSteg === "kart" && !!terreng.bilde;
+function oppdaterKart() {
+  const på = kartAktivt();
+  kartVisning.vis(på).then(() => {
+    if (!på) return;
+    kartVisning.sentrer(kartoppsett, kartpunkter(), terreng.bildeId);
+    tegnKart();
+  }).catch((e) => { console.error(e); visHint("Klarte ikke å laste kartet", 2500); });
+}
+/** Grunnpunktene i kartet: fra kartet, ellers regnet fra skissen/bildet når kamerasted og retning er satt. */
+function kartpunkter() {
+  const p = terreng.perspektiv, ut = [];
+  for (const gp of grunnpunkter.liste) {
+    let q = null, fraKart = grunnpunkter.harKart(gp);
+    if (fraKart) q = { lat: gp.lat, lon: gp.lon };
+    else if (kartoppsett.klar && p?.kalibrert) {
+      const sp = grunnpunkter.skissepunkt(gp, p, true);
+      if (sp) q = kartoppsett.fraLokal(sp.x, sp.z);
+    }
+    if (q) ut.push({ id: gp.id, navn: gp.navn, ...q, fraKart, avstand: kartoppsett.harSted ? kartoppsett.peiling(q.lat, q.lon).avstand : null });
+  }
+  return ut;
+}
+function tegnKart() {
+  if (!kartAktivt()) return;
+  kartVisning.tegn(kartoppsett, kartpunkter(), terreng.perspektiv.fovGrader);
+}
+
+$("#kart-sted").addEventListener("change", (e) => {
+  const t = lesKoordinater(e.target.value);
+  if (t.length < 2 || Math.abs(t[0]) > 90 || Math.abs(t[1]) > 180) { visHint("Skriv breddegrad og lengdegrad, f.eks. 59.7441, 10.2045", 2500); synkKartKontroller(); return; }
+  settKartSted(t[0], t[1]);
+});
+$("#kart-velg-sted").addEventListener("click", () => {
+  tilstand.kart.velgSted = !tilstand.kart.velgSted;
+  synkKartKontroller();
+  if (tilstand.kart.velgSted) visHint("Trykk i kartet der bildet er tatt", 2500);
+});
+$("#kart-min-pos").addEventListener("click", () => {
+  if (!navigator.geolocation) { visHint("Nettleseren gir ikke posisjon", 2000); return; }
+  visHint("Henter posisjon …");
+  navigator.geolocation.getCurrentPosition(
+    (pos) => { settKartSted(pos.coords.latitude, pos.coords.longitude); visHint(`Posisjon satt (±${Math.round(pos.coords.accuracy)} m)`, 2000); },
+    (e) => visHint(`Fikk ikke posisjon: ${e.message}`, 2500),
+    { enableHighAccuracy: true, timeout: 15000 });
+});
+$("#kart-retning").addEventListener("input", (e) => settKartRetning(+e.target.value));
+$("#kart-retning-gp").addEventListener("click", () => {
+  // Grunnpunkter som ligger både i kartet og i bildet: retningen i kartet minus retningen i bildet
+  const p = terreng.perspektiv;
+  if (!kartoppsett.harSted) { visHint("Sett kamerastedet først", 2000); return; }
+  let sx = 0, sy = 0, n = 0;
+  for (const gp of grunnpunkter.liste) {
+    if (!grunnpunkter.harKart(gp) || !grunnpunkter.harBilde(gp)) continue;
+    const ψ = (kartoppsett.peiling(gp.lat, gp.lon).grader - p.vinkelForX(gp.u * p.bredde)) * RAD;
+    sx += Math.sin(ψ); sy += Math.cos(ψ); n++;
+  }
+  if (!n) { visHint("Trenger minst ett grunnpunkt som er plassert både i kartet og i bildet (📷 under ④)", 3200); return; }
+  settKartRetning(Math.atan2(sx, sy) / RAD);
+  visHint(`Retningen rettet inn etter ${n} grunnpunkt${n === 1 ? "" : "er"}`, 2200);
+});
+
+/** Kalibrer ②: avstander til grunnpunktene i kartet som hurtigvalg for kjent avstand. */
+function visRefKart() {
+  const el = $("#ref-kart"), p = terreng.perspektiv;
+  el.replaceChildren();
+  const valg = [];
+  if (kartoppsett.klar && p) {
+    for (const gp of grunnpunkter.liste) {
+      if (!grunnpunkter.harKart(gp)) continue;
+      const q = kartoppsett.tilLokal(gp.lat, gp.lon);
+      // Hullkamera: avstanden framover (z); panorama: avstanden langs bakken
+      const d = p.panorama ? Math.hypot(q.x, q.z) : q.z;
+      if (d > 20 && (p.panorama || Math.abs(Math.atan2(q.x, q.z)) < p.fovGrader / 2 * RAD)) valg.push({ gp, d });
+    }
+  }
+  for (const { gp, d } of valg) {
+    const b = knapp(`${gp.navn} · ${Math.round(d)} m`, () => {
+      tilstand.refGp = gp.id;
+      tilstand.refAvstand = Math.round(d);
+      $("#ref-avstand").textContent = `${tilstand.refAvstand} m`;
+      if (p.ref) { p.ref.avstand = tilstand.refAvstand; p.lagre(terreng.bildeId); }
+      velg("#ref-kart", gp.id);
+      $$("#ref-hurtig .knapp").forEach((k) => k.classList.remove("valgt"));
+      visHint(`Trykk på foten av «${gp.navn}» i bildet`, 3000);
+      oppdaterKalStatus(); tegnPåNytt();
+    });
+    b.dataset.v = gp.id;
+    el.append(b);
+  }
+  velg("#ref-kart", tilstand.refGp);
+  $("#ref-kart-seksjon").hidden = !valg.length;
+}
+
+// ---------------------------------------------------------------- VR (Meta Quest / WebXR)
+vr = new VR({
+  terreng, beholder: $(".scene"), steg,
+  // Det som tegnes oppå terrenget i VR: fienders startlinje, fiender, sporlys og nedslag
+  tegnOverlegg(v) {
+    const fl = tilstand.fiende.linje;
+    if (fl && !fiender.soldater.length) tegnStartlinje(v, fl.a, fl.b, false);
+    fiender.tegn(v);
+    våpen.tegnScene(v);
+  },
+  pek: (b) => pek(b),
+  melding: (t) => { visHint(t, 2500); oppdaterSceneknapper(); },
+});
+VR.støttet().then((ja) => { vrStøttet = ja; oppdaterSceneknapper(); });
+$("#vr").addEventListener("click", async () => {
+  if (vr.aktiv) { vr.stopp(); oppdaterSceneknapper(); settHint(); return; }
+  if (tilstand.kikkert.på) settKikkert(false);
+  if (tilstand.skisse.på) settSkisse(false);
+  try { await vr.start(); } catch (e) { console.error(e); visHint(`Kunne ikke starte VR: ${e.message}`, 3500); }
+  oppdaterSceneknapper();
+  if (vr.forhånd) visHint("Forhåndsvisning (ingen VR-briller funnet): dra for å se rundt · klikk for å peke · hjul for zoom", 4000);
 });
 
 // ---------------------------------------------------------------- fiender
@@ -1434,7 +1749,7 @@ try { lagretVåpen = localStorage.getItem(VÅPEN_NØKKEL) ?? "mg3"; } catch {}
 settVåpen(lagretVåpen, false);
 
 // Eksponer for feilsøking og en senere talemodul (som kaller buss.send(..., "tale")).
-window.mgoy = { buss, terreng, doktrine, våpen, lyd, fiender, skytter };
+window.mgoy = { buss, terreng, doktrine, våpen, lyd, fiender, skytter, grunnpunkter, kartoppsett, vr };
 
 settModus("terreng");
 oppdaterFaner();

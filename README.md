@@ -15,6 +15,20 @@ node tools/serve.mjs 8080
 
 og åpne http://localhost:8080.
 
+### VR-briller (Meta Quest) og andre enheter
+
+WebXR (VR) og GPS krever HTTPS når appen åpnes fra en annen enhet enn PC-en:
+
+```
+node tools/serve.mjs 8080 --https
+```
+
+starter i tillegg en HTTPS-server på port 8443 med et selvsignert sertifikat (lages med openssl i
+`tools/sertifikat/`, holdes utenfor git). Åpne adressen som skrives ut (`https://<PC-ens IP>:8443`) i
+Quest-nettleseren, godta sertifikatadvarselen én gang, og slipp porten gjennom Windows-brannmuren.
+I Øv starter **🥽 VR** VR-modus. Uten VR-briller heter knappen **🥽 360°** og viser scenen i nettleseren
+(dra for å se rundt).
+
 ## Struktur
 
 | Fil | Innhold |
@@ -22,11 +36,14 @@ og åpne http://localhost:8080.
 | `index.html`, `css/stil.css` | Oppsett og stil (høy kontrast, store knapper) |
 | `js/ui.js` | Inngangsmodul: faner, scenetegning, kalibrering, knappepanel |
 | `js/kommandoer.js` | **Kommandobuss** – all input som kommandoobjekter, med logg |
-| `js/terreng.js` | Bakgrunnsbilde, demobilde og perspektivmodell |
+| `js/terreng.js` | Bakgrunnsbilde, demobilder (vanlig og 360°-panorama) og perspektivmodell (hullkamera, sylinder- og 360°-panorama) |
+| `js/bildeinfo.js` | Leser metadata fra bildefila: GPS-posisjon og kompassretning (EXIF), brennvidde, Photo Sphere-data (GPano) |
+| `js/kart.js` | Kart (Kartverket topo via Leaflet i `vendor/leaflet/`): kamerasted, retning til klokka 12 og grunnpunkter med GPS-posisjon |
+| `js/vr.js` | VR-modus (WebXR, Meta Quest) og 360°-visning i nettleseren; kontrolleren peker («Så i lendet») |
 | `js/skytter.js` | Simulert skytter: svarer, legger våpenet og skyter salver på kommando |
 | `js/ballistikk.js` | Kulebane for 7,62 mm (luftmotstand + tyngde), elevasjonsløser |
 | `js/vapen.js` | Salver, sporlys (hvert 3. skudd), nedslag, rikosjetter, MG-pipe og munningsflamme |
-| `js/grunnpunkter.js` | Grunnpunkter per terrengbilde, plassert i bildet og/eller i skissen (kart ovenfra); editor under Kalibrer ④, målangivelse fra grunnpunkt i Øv |
+| `js/grunnpunkter.js` | Grunnpunkter per terrengbilde, plassert i bildet, i skissen (kart ovenfra) og/eller i kartet (GPS); editor under Kalibrer ④/⑤, målangivelse fra grunnpunkt i Øv |
 | `js/granater.js` | 84 mm-ammunisjon til Carl Gustaf: typer, virkning og effekter (eksplosjon, røykteppe, lysgranat) |
 | `js/modell3d.js` | 3D-modell av våpenet (WebGL) i samme perspektiv som scenen; faller tilbake til tegnet pipe |
 | `js/lyd.js` | Syntetisk skuddlyd med terrengekko (Web Audio, ingen lydfiler) |
@@ -36,7 +53,8 @@ og åpne http://localhost:8080.
 | `js/aar.js` | Logg/AAR og eksport |
 | `data/doktrine.json` | Kommandoord, rekkefølger, korreksjonssteg, svarfraser (**utkast – må kvalitetssikres**) |
 | `data/scenarioer/*.json` | Øvelser som hendelseskjeder |
-| `tools/serve.mjs` | Lokal utviklingsserver (+ API for forbedringsforslag) |
+| `tools/serve.mjs` | Lokal utviklingsserver (+ API for forbedringsforslag, `--https` for Quest/nettbrett) |
+| `vendor/leaflet/` | Leaflet 1.9.4 (BSD-2-lisens), lastes først når kartet åpnes |
 | `tools/obj-til-modell.mjs` | Gjør om OBJ-modellene (MG42, M240B, M249) til `assets/modeller/…/*.json + *.bin`: `node tools/obj-til-modell.mjs alle` |
 | `assets/modeller/` | Våpenmodeller (kjøpt, med rettigheter): `mg42/` (brukes for MG3), `m240/`, `m249/`, `hk416/` (nr. 2, med rødpunktsikte fra `optikk/` og tekstur), `hk417/` (skarpskytter, med kikkert og demper), `cg/` (Carl Gustaf M2 og 84 mm-ammunisjon). `kilde/` har original-OBJ; for M240/M249 og HK416-teksturen (TGA) ligger kildene bare lokalt (for store for git) |
 
@@ -71,3 +89,25 @@ y = yH + k / D        x = xC + f · X / D
 
 Beregnet kamerahøyde `h = k / f` vises som kontroll på at kalibreringen er fornuftig.
 Kalibrering lagres per bilde i `localStorage`.
+
+### Panorama
+
+Bildetypen gjenkjennes automatisk (kan endres under Kalibrer): 2:1 = 360°-panorama (equirektangulært),
+bredere = mobilpanorama (sylindrisk), ellers vanlig bilde. I panorama er bildekolonnen proporsjonal med
+retningen, og *r* er avstanden langs bakken:
+
+```
+x = xC + f · θ                        (θ = retning, f = bildebredde / panoramaets bredde i radianer)
+y = yH + f · h / r                    (sylinder)
+y = yH + f · atan(h / r)              (360°)
+```
+
+Linjer med lik avstand er fortsatt vannrette og klokkeretninger loddrette. `xC` (klokka 12) velges i
+Kalibrer ①. 360°-panorama går rundt sideveis («Se rundt», ◀ ▶). Skyting og fiender foregår i sektoren foran.
+
+### Kart og GPS
+
+Under Kalibrer ⑤ settes kamerastedet (fra bildets EXIF-GPS, innskrevet, trykk i kartet eller «Min posisjon»)
+og kompassretningen til klokka 12 (fra bildet, glidebryter, pila i kartet eller «Rett inn etter grunnpunkter i
+bildet»). Grunnpunkter trykket inn i kartet får retning og avstand fra kamerastedet og plasseres i bildet ut
+fra det. Avstandene kan også brukes som kjent avstand i Kalibrer ②.

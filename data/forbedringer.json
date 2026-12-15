@@ -117,5 +117,19 @@
     "opprettet": 1796491768790,
     "utført": true,
     "utførtDato": 1796566313691
+  },
+  {
+    "id": "8b912c1d-feee-426e-b148-45ef4bf37d4e",
+    "tekst": "Skytter skal kunne skyte avhengig av om man gir nye ordre.\nPer nå kan jeg trykke PÅ flere ganger etterhverandre, og det virker som skytteren stopper hver gang jeg trykker, og aldri kommer i gang med skytinga.\nSkytteren bare skyter og gjør det han får beskjed om, og Man akn gi beskjeder midt i en byge, eller like før en uten at det påvirker skytteren aksjon, med mindre det endrer på handlingen MG skytteren akkurat er i ferd med å gjøre, men innenfor fornuftig reaksjonsevne.\nEks.  dersom en gir en melding ett øyeblikk 0,5-1 sekund før skytteren begynner skyte.  Så skyter Skytteren den bygen han planla, deretter medler han at tilbake at han hørte og forstod meldingen Noen ganger  (1 av 5) melder han tilbake \"Gjenta\" Fordi han ikke fikk med seg meldingen",
+    "opprettet": 1796561912060,
+    "utført": false,
+    "utførtDato": null
+  },
+  {
+    "id": "dc01fe5f-908a-4d8b-93ed-510b02eeec57",
+    "tekst": "For Carl Gustav trenger vi også Spreng Tempering, dvs. Airburst.",
+    "opprettet": 1796561943894,
+    "utført": false,
+    "utførtDato": null
   }
 ]

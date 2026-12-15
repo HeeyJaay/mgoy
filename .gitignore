@@ -9,5 +9,8 @@ assets/modeller/m249/kilde/
 assets/modeller/hk416/kilde/*.tga
 assets/modeller/cg/kilde/*.png
 
+# Selvsignert sertifikat for lokal HTTPS (tools/serve.mjs --https)
+tools/sertifikat/
+
 # Barrett M82A1: kilde-OBJ (33 MB)
 assets/modeller/m82/kilde/

@@ -122,8 +122,9 @@ export class Vapen {
   munning() {
     const p = this.hentP();
     if (!p?.kalibrert) return null;
-    const z = Math.min(3, Math.max(0.9, p.f * MUNNING_SIDE / ((MUNNING_SKJERM - 0.5) * p.bredde)));
-    return { x: (MUNNING_SKJERM * p.bredde - p.xC) * z / p.f, y: Math.max(0.2, p.kamerahøyde - MUNNING_UNDER), z };
+    // rammeBredde = bildebredden (panorama: et vanlig 66°-bilde rundt klokka 12)
+    const z = Math.min(3, Math.max(0.9, p.f * MUNNING_SIDE / ((MUNNING_SKJERM - 0.5) * p.rammeBredde)));
+    return { x: (MUNNING_SKJERM - 0.5) * p.rammeBredde * z / p.f, y: Math.max(0.2, p.kamerahøyde - MUNNING_UNDER), z };
   }
 
   /** Legg våpenet mot et bakkepunkt {x, z} uten å skyte. Returnerer {az, el}. */
@@ -184,7 +185,7 @@ export class Vapen {
     const p = this.hentP();
     if (!p?.kalibrert) return null;
     const fra = { x: 0.02, y: Math.max(0.2, p.kamerahøyde - 0.04), z: 0.3 };
-    const az = Math.atan((b.x - p.xC) / p.f);
+    const az = p.asimut(b.x);
     const bakke = p.tilBakke(b.x, b.y);
     let el;
     if (bakke) {
@@ -197,7 +198,7 @@ export class Vapen {
       }
       el = (lo + hi) / 2;
     } else {
-      el = Math.atan((p.horisontY - b.y) / p.f); // over horisonten: sikt etter vinkelen
+      el = p.elevasjon(b.y); // over horisonten: sikt etter vinkelen
     }
     const a = az + gauss() * spredning, e = el + gauss() * spredning;
     const bane = simuler(fra, { x: v0 * Math.cos(e) * Math.sin(a), y: v0 * Math.sin(e), z: v0 * Math.cos(e) * Math.cos(a) }, { c });
@@ -1081,7 +1082,13 @@ function sylinder(g, proj, pxm, bak, fram, r, farger) {
 function tegnForgrunn(g, fot, v) {
   if (!fot) return;
   const { tilSkjerm, p } = v;
-  const bunnH = tilSkjerm(p.bredde, p.høyde), bunnV = tilSkjerm(0, p.høyde);
+  // Nedre kant av bildet på skjermen. Panorama: et vanlig bilde (66°) rundt klokka 12, der våpenet
+  // står 72 % ut, nederst i skjermutsnittet
+  let bunnH, bunnV;
+  if (v.ramme) {
+    const RB = p.rammeBredde * v.s;
+    bunnH = { x: fot.x + 0.28 * RB, y: v.ramme.bunn }; bunnV = { x: fot.x - 0.72 * RB, y: v.ramme.bunn };
+  } else { bunnH = tilSkjerm(p.bredde, p.høyde); bunnV = tilSkjerm(0, p.høyde); }
   const B = bunnH.x - bunnV.x, bunn = bunnH.y, høyre = bunnH.x;
   const venstre = Math.max(bunnV.x, fot.x - B * 0.22);
   const topp = Math.min(fot.y, bunn - 4);
