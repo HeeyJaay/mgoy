@@ -2,7 +2,7 @@
 // MG-pipa sett fra nr. 2, som ligger til venstre for skytteren på samme nivå.
 // All geometri er i meter (x høyre, y høyde over bakken, z framover) og projiseres
 // gjennom kalibreringens perspektivmodell, så pipe, kulebane og nedslag henger sammen.
-import { AKTIVT as V, simuler, posVed, løsElevasjon, gauss } from "./ballistikk.js";
+import { AKTIVT as V, simuler, posVed, løsElevasjon, løsElevasjonMot, gauss } from "./ballistikk.js";
 import { lagPatronmesher } from "./patroner.js";
 import { effektVarighet, tegnGranatIFlukt, tegnGranatNedslag } from "./granater.js";
 import { Kjede } from "./belte.js";
@@ -18,9 +18,24 @@ const mesherFor = (pt, bånd) => {
 // under øyehøyde. Avstanden framover velges slik at munningen havner ved 72 % av bildebredden,
 // uansett kameraets synsfelt (vidvinkel -> munningen nærmere, zoom -> lenger fram). Da kommer
 // mekanismen (der båndet går inn og hylsene kastes ut) innenfor bildets høyre kant.
-const MUNNING_SIDE = 0.55;
+// Plasseringen kan velges (hvor nr. 2 ligger i forhold til skytteren): side = hvor langt til høyre for øyet
+// munningen er (negativt = til venstre), foran = avstand framover (null = regnes ut slik at munningen havner
+// ved 72 % / 28 % av bildebredden).
 const MUNNING_UNDER = 0.12;
 const MUNNING_SKJERM = 0.72; // (0.82 før: da lå mekanismen – båndet og hylseutkastet – utenfor bildet)
+export const PLASSER = {
+  venstre: { navn: "Til venstre for skytteren", side: 0.55, foran: null, tekst: "MG-en er foran og til høyre for deg" },
+  høyre: { navn: "Til høyre for skytteren", side: -0.55, foran: null, tekst: "MG-en er foran og til venstre for deg" },
+  bak: { navn: "Bak skytteren", side: 0.12, foran: 2.5, tekst: "MG-en er rett foran deg, litt til høyre" },
+};
+const PLASS_NØKKEL = "mgoy.plass";
+function lesPlass() {
+  try {
+    const d = JSON.parse(localStorage.getItem(PLASS_NØKKEL));
+    if (d && Number.isFinite(d.side) && (d.foran === null || Number.isFinite(d.foran))) return { id: d.id ?? "egen", side: d.side, foran: d.foran };
+  } catch {}
+  return { id: "venstre", side: PLASSER.venstre.side, foran: null };
+}
 const JAKKE_R = 0.026, MUNNINGSBREMS_R = 0.019;
 const STØV_MS = 2400, RØYK_MS = 1400, FLAMME_MS = 35, SPORLYS_HALE = 0.04;
 const BÅND_RYKK_MS = 28;      // båndet rykker én patron fram på så lang tid etter hvert skudd
@@ -49,6 +64,7 @@ export class Vapen {
     this.hentP = perspektiv;
     this.underlag = underlag ?? (() => null); // (x, z) -> {r, g, b} fargen på bakken der kula slår ned
     this.lyd = lyd;
+    this.plass = lesPlass();
     this.skudd = [];
     this.teller = 0; // skudd totalt – hvert 3. er sporlys
     this.retning = { az: 0, el: 0 };
@@ -123,16 +139,33 @@ export class Vapen {
     const p = this.hentP();
     if (!p?.kalibrert) return null;
     // rammeBredde = bildebredden (panorama: et vanlig 66°-bilde rundt klokka 12)
-    const z = Math.min(3, Math.max(0.9, p.f * MUNNING_SIDE / ((MUNNING_SKJERM - 0.5) * p.rammeBredde)));
-    return { x: (MUNNING_SKJERM - 0.5) * p.rammeBredde * z / p.f, y: Math.max(0.2, p.kamerahøyde - MUNNING_UNDER), z };
+    const { side, foran } = this.plass;
+    const z = foran ?? Math.min(3, Math.max(0.9, p.f * Math.abs(side) / ((MUNNING_SKJERM - 0.5) * p.rammeBredde)));
+    return { x: side, y: Math.max(0.2, p.kamerahøyde - MUNNING_UNDER), z };
+  }
+
+  /** Velg hvor nr. 2 ligger i forhold til skytteren. id: «venstre», «høyre», «bak» eller «egen» (med side/foran). */
+  settPlass(id, { side, foran } = {}) {
+    this.plass = PLASSER[id] ? { id, side: PLASSER[id].side, foran: PLASSER[id].foran } : { id: "egen", side: side ?? this.plass.side, foran: foran ?? null };
+    try { localStorage.setItem(PLASS_NØKKEL, JSON.stringify(this.plass)); } catch {}
+    // Båndet, kveilen og hylsene ligger i verdenskoordinater rundt våpenet: legg dem på nytt der våpenet står nå
+    this.kjedeFor = null; this.hylser = []; this.løseBånd = []; this.båndUt = null;
+    if (this.skudd.length) this.stopp();
+  }
+
+  /** Bakkehøyde og hindringer for kulebanene (null uten terrengmodell = flat mark). */
+  bakkeFn() {
+    const dem = this.hentP()?.dem;
+    if (!dem) return null;
+    return (x, z, y) => dem.høyde(x, z) + (y < 60 && x * x + z * z > 400 ? dem.hindring(x, z) : 0);
   }
 
   /** Legg våpenet mot et bakkepunkt {x, z} uten å skyte. Returnerer {az, el}. */
   legg(mål) {
     const m = this.munning();
     if (!m) return null;
-    const dx = mål.x - m.x, dz = mål.z - m.z;
-    this.retning = { az: Math.atan2(dx, dz), el: løsElevasjon(m.y, Math.hypot(dx, dz)) };
+    const dx = mål.x - m.x, dz = mål.z - m.z, yMål = this.hentP()?.grunnY(mål.x, mål.z) ?? 0;
+    this.retning = { az: Math.atan2(dx, dz), el: løsElevasjon(m.y, Math.hypot(dx, dz), yMål) };
     return this.retning;
   }
 
@@ -156,7 +189,7 @@ export class Vapen {
       drift += gauss() * 0.3e-3;
       const a = az + sveipAz(i) + drift + gauss() * V.spredning.side;
       const e = el + i * V.klatring + gauss() * V.spredning.høyde;
-      const bane = simuler(m, { x: V.v0 * Math.cos(e) * Math.sin(a), y: V.v0 * Math.sin(e), z: V.v0 * Math.cos(e) * Math.cos(a) }, V.ammo ? { tMaks: 12 } : {});
+      const bane = simuler(m, { x: V.v0 * Math.cos(e) * Math.sin(a), y: V.v0 * Math.sin(e), z: V.v0 * Math.cos(e) * Math.cos(a) }, { ...(V.ammo ? { tMaks: 12 } : {}), bakke: this.bakkeFn() });
       // Patronnummeret i båndet (samme nummerering som båndet tegnes med): hver tredje er sporlys
       this.teller++;
       const sporlys = V.sporlys !== false && (førsteNr + i) % 3 === 0;
@@ -189,9 +222,10 @@ export class Vapen {
     const bakke = p.tilBakke(b.x, b.y);
     let el;
     if (bakke) {
-      const mx = bakke.sideavvik, mz = bakke.avstand, D = Math.hypot(mx - fra.x, mz - fra.z);
+      const mx = bakke.sideavvik, mz = bakke.avstand, D = Math.hypot(mx - fra.x, mz - fra.z), yT = p.grunnY(mx, mz);
       let lo = -0.6, hi = 0.3;
-      for (let i = 0; i < 26; i++) {
+      if (yT) { const e = løsElevasjonMot(fra.y, D, yT, { v0, c }); lo = e; hi = e; } // mål på høyere/lavere bakke
+      for (let i = 0; !yT && i < 26; i++) {
         const e = (lo + hi) / 2;
         const r = simuler({ x: 0, y: fra.y, z: 0 }, { x: 0, y: v0 * Math.sin(e), z: v0 * Math.cos(e) }, { c, tMaks: 6, dt: 0.004, lagreHver: 10 });
         ((r.treff ? r.treff.z : Infinity) < D ? (lo = e) : (hi = e));
@@ -201,7 +235,7 @@ export class Vapen {
       el = p.elevasjon(b.y); // over horisonten: sikt etter vinkelen
     }
     const a = az + gauss() * spredning, e = el + gauss() * spredning;
-    const bane = simuler(fra, { x: v0 * Math.cos(e) * Math.sin(a), y: v0 * Math.sin(e), z: v0 * Math.cos(e) * Math.cos(a) }, { c });
+    const bane = simuler(fra, { x: v0 * Math.cos(e) * Math.sin(a), y: v0 * Math.sin(e), z: v0 * Math.cos(e) * Math.cos(a) }, { c, bakke: this.bakkeFn() });
     const nå = performance.now();
     const s = { tStart: nå, bane, sporlys: false, frø: Math.random(), rikosjett: null, rifle: true, avfyrt: true };
     if (bane.treff) s.sprut = lagSprut(bane.treff, materialeFraFarge(this.underlag(bane.treff.x, bane.treff.z)), s.frø);
@@ -573,11 +607,12 @@ export class Vapen {
 
     for (const sk of this.skudd) {
       const t = sk.bane.treff;
-      if (t && sk.sprut) tegnNedslag(g, proj, pxm, t, sk.sprut, nå - (sk.tStart + t.t * 1000));
+      const pj = t?.y ? (x, y, z) => proj(x, y + t.y, z) : proj; // nedslaget ligger på bakken (eller hinderet) i treffhøyden
+      if (t && sk.sprut) tegnNedslag(g, pj, pxm, t, sk.sprut, nå - (sk.tStart + t.t * 1000));
       if (sk.ammo) {
         // Granat: prosjektilet i lufta, så nedslaget (eksplosjon, røykteppe eller lysgranat)
         tegnGranatIFlukt(g, proj, pxm, sk, posVed, (nå - sk.tStart) / 1000);
-        if (t) tegnGranatNedslag(g, proj, pxm, t, sk, nå - (sk.tStart + t.t * 1000));
+        if (t) tegnGranatNedslag(g, pj, pxm, t, sk, nå - (sk.tStart + t.t * 1000));
       }
     }
     g.save();
@@ -755,7 +790,7 @@ export class Vapen {
     }
 
     // Gresstue/kant i forgrunnen som våpenet står på (skjuler bipodføttene)
-    tegnForgrunn(g, proj(...P(-0.13, -0.24, 0)), v);
+    tegnForgrunn(g, proj(...P(-0.13, -0.24, 0)), v, m);
 
     // Rekylfritt våpen: kraftig bakblast bak røret (støv og røyk) og blink ved munning og venturi
     if (V.rekylfri) {
@@ -927,9 +962,10 @@ function lagRikosjett(treff) {
   const fart = Math.hypot(treff.vel.x, treff.vel.y, treff.vel.z) * (0.3 + Math.random() * 0.25);
   const retn = Math.atan2(treff.vel.x, treff.vel.z) + gauss() * 0.3;
   const opp = 0.06 + Math.random() * 0.35;
-  return simuler({ x: treff.x, y: 0.02, z: treff.z },
+  const y0 = treff.y ?? 0;
+  return simuler({ x: treff.x, y: y0 + 0.02, z: treff.z },
     { x: fart * Math.cos(opp) * Math.sin(retn), y: fart * Math.sin(opp), z: fart * Math.cos(opp) * Math.cos(retn) },
-    { tMaks: 0.4 + Math.random() * 0.7 });
+    { tMaks: 0.4 + Math.random() * 0.7, bakke: y0 ? () => y0 : null });
 }
 
 // Sporlyset: en glødende strek (lysspor) med svak glorie. Bredden regnes i meter (ca. 3 cm kjerne),
@@ -1079,35 +1115,41 @@ function sylinder(g, proj, pxm, bak, fram, r, farger) {
 }
 
 /** Mørk gresskant nederst til høyre der skytteren og våpenet ligger. */
-function tegnForgrunn(g, fot, v) {
+function tegnForgrunn(g, fot, v, m) {
   if (!fot) return;
   const { tilSkjerm, p } = v;
   // Nedre kant av bildet på skjermen. Panorama: et vanlig bilde (66°) rundt klokka 12, der våpenet
-  // står 72 % ut, nederst i skjermutsnittet
+  // står i bildet der plasseringen tilsier (frac = andel av bildebredden fra venstre)
   let bunnH, bunnV;
   if (v.ramme) {
-    const RB = p.rammeBredde * v.s;
-    bunnH = { x: fot.x + 0.28 * RB, y: v.ramme.bunn }; bunnV = { x: fot.x - 0.72 * RB, y: v.ramme.bunn };
+    const RB = p.rammeBredde * v.s, frac = 0.5 + (m.x / m.z) * p.f / p.rammeBredde;
+    bunnH = { x: fot.x + (1 - frac) * RB, y: v.ramme.bunn }; bunnV = { x: fot.x - frac * RB, y: v.ramme.bunn };
   } else { bunnH = tilSkjerm(p.bredde, p.høyde); bunnV = tilSkjerm(0, p.høyde); }
-  const B = bunnH.x - bunnV.x, bunn = bunnH.y, høyre = bunnH.x;
-  const venstre = Math.max(bunnV.x, fot.x - B * 0.22);
+  const B = bunnH.x - bunnV.x, bunn = bunnH.y;
   const topp = Math.min(fot.y, bunn - 4);
-  const gr = g.createLinearGradient(0, topp, 0, bunn);
-  gr.addColorStop(0, "#3d4a25"); gr.addColorStop(1, "#1f2713");
-  g.fillStyle = gr;
-  g.beginPath();
-  g.moveTo(venstre, bunn);
-  g.bezierCurveTo(venstre + B * 0.08, topp + (bunn - topp) * 0.15, fot.x - B * 0.06, topp, fot.x, topp);
-  g.lineTo(høyre, topp - (bunn - topp) * 0.15);
-  g.lineTo(høyre, bunn);
-  g.closePath(); g.fill();
-  // Gresstrå langs kanten
-  g.strokeStyle = "#2c3819"; g.lineWidth = 1.5;
-  g.beginPath();
-  for (let x = fot.x - B * 0.05, i = 0; x < høyre; x += 5, i++) {
-    const y = topp - (x - fot.x) / (høyre - fot.x) * (bunn - topp) * 0.15;
-    const h = 5 + ((i * 37) % 11);
-    g.moveTo(x, y + 2); g.lineTo(x + ((i * 13) % 7) - 3, y - h);
+  // Gresskanten går mot bildets kant på den siden våpenet er (begge sider hvis det ligger midt i bildet)
+  const sider = m.x > 0.3 ? [1] : m.x < -0.3 ? [-1] : [1, -1];
+  for (const dir of sider) {
+    const kant = dir > 0 ? bunnH.x : bunnV.x;
+    const bak = dir > 0 ? Math.max(bunnV.x, fot.x - B * 0.22) : Math.min(bunnH.x, fot.x + B * 0.22);
+    const gr = g.createLinearGradient(0, topp, 0, bunn);
+    gr.addColorStop(0, "#3d4a25"); gr.addColorStop(1, "#1f2713");
+    g.fillStyle = gr;
+    g.beginPath();
+    g.moveTo(bak, bunn);
+    g.bezierCurveTo(bak + dir * B * 0.08, topp + (bunn - topp) * 0.15, fot.x - dir * B * 0.06, topp, fot.x, topp);
+    g.lineTo(kant, topp - (bunn - topp) * 0.15);
+    g.lineTo(kant, bunn);
+    g.closePath(); g.fill();
+    // Gresstrå langs kanten
+    g.strokeStyle = "#2c3819"; g.lineWidth = 1.5;
+    g.beginPath();
+    const lengde = Math.abs(kant - fot.x) || 1;
+    for (let x = fot.x - dir * B * 0.05, i = 0; dir * (kant - x) > 0; x += dir * 5, i++) {
+      const y = topp - ((x - fot.x) * dir / lengde) * (bunn - topp) * 0.15;
+      const h = 5 + ((i * 37) % 11);
+      g.moveTo(x, y + 2); g.lineTo(x + ((i * 13) % 7) - 3, y - h);
+    }
+    g.stroke();
   }
-  g.stroke();
 }

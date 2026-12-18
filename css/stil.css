@@ -23,6 +23,9 @@ body { display: flex; flex-direction: column; }
   background: #222; border: 2px solid #555; border-radius: 10px; }
 .fane[aria-selected="true"] { background: var(--primær); color: #000; border-color: var(--primær); }
 .fane:disabled { opacity: .4; }
+.plassfin { margin: 2px 0 4px; }
+.plassfin summary { cursor: pointer; font-weight: 700; min-height: 40px; display: flex; align-items: center; }
+.gp-liste li.mangler small { color: #a33; }
 .fane.lyd { flex: 0 0 64px; font-size: 24px; }
 .fane.forbedring { flex: 0 0 auto; padding: 0 14px; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .fane.forbedring .teller { background: var(--primær); color: #000; border-radius: 999px; min-width: 24px; padding: 0 7px;

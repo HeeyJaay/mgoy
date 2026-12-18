@@ -4,7 +4,9 @@ import { Kommandobuss } from "./kommandoer.js";
 import { Skytter } from "./skytter.js";
 import { loggLinje, eksporter, formaterTid } from "./aar.js";
 import { Lyd } from "./lyd.js";
-import { Vapen } from "./vapen.js";
+import { Vapen, PLASSER } from "./vapen.js";
+import { Terrengmodell, hentTerreng } from "./terrengdata.js";
+import { horisontFraPunkter } from "./kalibrering.js";
 import { startForbedringer } from "./forbedringer.js";
 import { Fiender, tegnStartlinje } from "./fiender.js";
 import { lastVåpenmodell } from "./modell3d.js";
@@ -27,6 +29,7 @@ const lyd = new Lyd();
 const våpen = new Vapen({ perspektiv: () => terreng.perspektiv, lyd, underlag: (x, z) => terreng.bakkefarge(x, z) });
 const fiender = new Fiender({
   lyd,
+  grunn: (x, z) => terreng.perspektiv?.grunnY(x, z) ?? 0,
   underlag: (x, z) => terreng.bakkefarge(x, z),
   dis: () => { const p = terreng.perspektiv; return p ? terreng.farge(p.xC, p.horisontY - 6, 4) : null; },
   påTreff: (soldat, igjen) => {
@@ -56,7 +59,8 @@ const tilstand = {
   rifle: { på: false, mag: 30, byttTil: 0, sikte: null, rekyl: 0 },
   // Panorama: midten av utsnittet (bildepiksler) når man ikke ser rundt i Øv (Kalibrer, Øv uten «Se rundt»)
   pano: { cx: null, cy: null },
-  kart: { velgSted: false },
+  kart: { velgSted: false, plasserGp: null }, // plasserGp: grunnpunkt som plasseres med neste trykk i kartet
+  visSilhuett: true,    // terrenglinja fra høydedata under Kalibrer
   refGp: null,          // grunnpunkt (fra kartet) som brukes som kjent avstand i Kalibrer ②
 };
 
@@ -206,7 +210,8 @@ function tegn() {
   if (tilstand.modus === "kalibrer") {
     if (tilstand.visLinjer && p.kalibrert) tegnRutenett(p);
     tegnHorisont(p);
-    if (p.ref) tegnRefpunkt(p);
+    if (p.ref && p.kamH == null) tegnRefpunkt(p);
+    if (p.dem && ["horisont", "kontroll", "grunnpunkter"].includes(tilstand.kalSteg)) tegnSilhuett(p);
     if (tilstand.kalSteg === "kontroll" && tilstand.testpunkt) tegnTestpunkt(p);
     if (tilstand.kalSteg === "grunnpunkter" && p.kalibrert) tegnGrunnpunkter(p, grunnpunkter.liste, tilstand.skisse.plasser?.id ?? null);
   }
@@ -235,7 +240,7 @@ function tegnHorisont(p) {
   g.strokeStyle = "#ffd400"; g.lineWidth = aktiv ? 3 : 2;
   g.setLineDash(aktiv ? [] : [12, 8]);
   g.stroke(); g.setLineDash([]);
-  merkelapp("Horisont", Math.max(R.venstre, 0) + 10, y - 8, "left");
+  merkelapp(p.kamH != null ? "Horisont (flat mark på øyehøyde)" : "Horisont", Math.max(R.venstre, 0) + 10, y - 8, "left");
   // Panorama: markér klokka 12
   if (p.panorama) {
     const x = tilSkjerm(p.xC, 0).x;
@@ -243,6 +248,40 @@ function tegnHorisont(p) {
     g.strokeStyle = "#ffd400"; g.lineWidth = 2; g.setLineDash([10, 6]); g.stroke(); g.setLineDash([]);
     merkelapp("Klokka 12", x + 8, Math.max(R.topp, 0) + 24, "left");
   }
+}
+
+// Terrenglinja: der høydedata (og hus/skog) skulle møtt himmelen, sett fra kamerastedet. Ligger den feil i bildet,
+// flytter du horisonten (loddrett) eller dreier retningen (sideveis).
+let silhuettBuf = null;
+function silhuettVinkel(p, θ) {
+  const dem = p.dem, h = p.kamerahøyde, nøkkel = `${dem.retning}|${h}|${dem.hindringer.length}`;
+  if (silhuettBuf?.dem !== dem || silhuettBuf.nøkkel !== nøkkel) silhuettBuf = { dem, nøkkel, a: new Float32Array(1441).fill(NaN) };
+  const i = (θ / RAD + 180) * 4, i0 = Math.floor(i), f = i - i0;
+  const hent = (k) => {
+    k = ((k % 1440) + 1440) % 1440;
+    if (Number.isNaN(silhuettBuf.a[k])) silhuettBuf.a[k] = dem.silhuett(((k / 4) - 180) * RAD, h);
+    return silhuettBuf.a[k];
+  };
+  return hent(i0) * (1 - f) + hent(i0 + 1) * f;
+}
+function tegnSilhuett(p) {
+  if (!tilstand.visSilhuett || p.kamerahøyde == null || !kartoppsett.harSted) return;
+  const R = ramme(), venstre = Math.max(R.venstre, 0), høyre = Math.min(R.høyre, vis.b);
+  const pkt = [];
+  for (let sx = venstre; sx <= høyre; sx += 3) {
+    const xi = (sx - vis.ox) / vis.s, θ = p.asimut(xi);
+    if (!p.panorama && Math.abs(θ) > 1.45) continue;
+    const ε = silhuettVinkel(p, θ);
+    const yb = p.horisontY - (p.type === "equirekt" ? p.f * ε : p.type === "sylinder" ? p.f * Math.tan(ε) : p.f * Math.tan(ε) / Math.cos(θ));
+    pkt.push([sx, vis.oy + yb * vis.s]);
+  }
+  if (pkt.length < 2) return;
+  const strek = () => { g.beginPath(); pkt.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); };
+  g.lineJoin = "round";
+  g.strokeStyle = "#000"; g.lineWidth = 5; strek();
+  g.strokeStyle = "#00d5ff"; g.lineWidth = 2.5; strek();
+  const m = pkt[Math.floor(pkt.length / 2)];
+  merkelapp("Terrenglinje (høydedata)", Math.max(venstre + 10, m[0] - 80), Math.max(R.topp + 20, m[1] - 10), "left", 14);
 }
 
 function tegnRefpunkt(p) {
@@ -467,6 +506,16 @@ function skisseMål() {
 function tegnSkisse(p) {
   const S = skisseMål(), { O, sk, maks, til } = S;
   g.fillStyle = "#f2eedf"; g.fillRect(0, 0, fit.b, fit.h);
+  if (p.dem) { // relieff, skog og hus fra terrengdata, dreid så klokka 12 peker oppover
+    const sb = p.dem.skisseBilde(), ψ = p.dem.retning * RAD, s = sk * sb.meterPerPiksel, m = (sb.N - 1) / 2;
+    g.save();
+    g.setTransform(s * Math.cos(ψ), -s * Math.sin(ψ), s * Math.sin(ψ), s * Math.cos(ψ),
+      O.x - s * m * (Math.cos(ψ) + Math.sin(ψ)), O.y + s * m * (Math.sin(ψ) - Math.cos(ψ)));
+    g.imageSmoothingEnabled = true;
+    g.globalAlpha = 0.7;
+    g.drawImage(sb.lerret, 0, 0);
+    g.restore();
+  }
   // Bildeutsnittet (det kameraet ser)
   const halv = p.fovGrader / 2 * Math.PI / 180;
   g.fillStyle = "rgba(120,150,90,.14)";
@@ -576,7 +625,7 @@ function skisseNed(ev) {
   const S = skisseMål(), { X, Y } = skissePunkt(ev), m = S.fra(X, Y);
   const treff = treffGrunnpunkt(X, Y, S);
   if (tilstand.modus === "øv") { if (treff) velgGrunnpunkt(treff.id); return; }
-  // Kalibrer ④
+  // Kalibrer ②
   if (m.z < 5) { visHint("Grunnpunktet må ligge foran egen stilling", 1800); return; }
   const pl = tilstand.skisse.plasser;
   if (pl?.hvor === "skisse") {
@@ -676,6 +725,7 @@ function håndterPeker(ev, første) {
     case "ref":
       if (b.y <= p.horisontY + 2) { if (første) visHint("Punktet må være under horisonten", 1800); return; }
       p.ref = { x: b.x, y: b.y, avstand: tilstand.refAvstand };
+      p.kamH = null; p.kamHAuto = true; synkKamH(); // uten kart: kamerahøyden regnes ut fra horisonten og avstanden
       if (tilstand.refGp) { grunnpunkter.settBilde(tilstand.refGp, b.x, b.y, p); visGrunnpunktliste(); }
       break;
     case "kontroll":
@@ -690,6 +740,7 @@ function håndterPeker(ev, første) {
         visHint(`«${grunnpunkter.finn(pl.id)?.navn}» plassert i bildet`, 1800);
         tilstand.skisse.plasser = null;
         visGrunnpunktliste(); visGrunnpunktvalg();
+        autoKalibrer();
         break;
       }
       const felt = $("#gp-navn");
@@ -858,11 +909,11 @@ function visHint(tekst, ms = 0) {
 }
 function settHint() {
   const h = {
-    horisont: "Dra for å plassere horisontlinja",
+    horisont: "Dra for å flytte den gule horisontlinja · blå linje = terrenget fra høydedata",
     ref: "Trykk på et punkt med kjent avstand",
     kontroll: "Trykk i bildet for å kontrollere avstand",
-    grunnpunkter: "Skriv navn og trykk på foten av gjenstanden",
-    kart: kartoppsett.harSted ? "Trykk i kartet for nytt grunnpunkt · dra 📷, pila og punktene" : "Trykk i kartet der bildet er tatt (eller skriv inn GPS-posisjon)",
+    grunnpunkter: "Velg et grunnpunkt i lista og trykk på foten av det i bildet – eller skriv navn og trykk for et nytt",
+    kart: tilstand.kart.plasserGp ? `Trykk i kartet der «${grunnpunkter.finn(tilstand.kart.plasserGp)?.navn}» ligger` : kartoppsett.harSted ? "Trykk i kartet for nytt grunnpunkt · dra 📷, pila og punktene" : "Trykk i kartet der bildet er tatt (eller skriv inn GPS-posisjon)",
   };
   if (tilstand.modus === "øv" && tilstand.fiende.tegner) { visHint("Trykk og dra på bakken for å tegne startlinja"); return; }
   if (kikkertAktiv()) { visHint(""); return; }
@@ -914,12 +965,15 @@ function oppdaterSceneknapper() {
   if (iVR && øv) for (const b of $$("#sceneknapper .knapp")) if (b.id !== "vr") b.hidden = true;
 }
 function settKalSteg(steg) {
-  if ((steg === "kontroll" || steg === "grunnpunkter") && !terreng.perspektiv.kalibrert) { visHint("Sett referansepunkt først", 1800); steg = "ref"; }
+  if (steg === "kontroll" && !terreng.perspektiv.kalibrert) { visHint("Velg kamerahøyde og plasser grunnpunkter i bildet først", 2600); steg = "grunnpunkter"; }
+  if (steg !== "kart") tilstand.kart.plasserGp = null;
   tilstand.kalSteg = steg;
   oppdaterSceneknapper();
   $$("[data-steg]").forEach((b) => b.classList.toggle("valgt", b.dataset.steg === steg));
   $$("[data-stegpanel]").forEach((p) => p.classList.toggle("aktiv", p.dataset.stegpanel === steg));
   if (steg === "ref") visRefKart();
+  if (steg === "grunnpunkter") visGpKalStatus();
+  synkHorisontKontroller();
   oppdaterKart();
   settHint();
   tegnPåNytt();
@@ -948,14 +1002,16 @@ function nyttTerreng() {
   tilstand.hånd = null;
   grunnpunkter.last(terreng.bildeId, terreng.standardGrunnpunkter ?? []);
   kartoppsett.last(terreng.bildeId, standardKart());
-  tilstand.kart.velgSted = false; tilstand.refGp = null;
+  tilstand.kart.velgSted = false; tilstand.kart.plasserGp = null; tilstand.refGp = null;
   synkKartKontroller();
+  kobleTerreng();
   visGrunnpunktliste(); visGrunnpunktvalg();
   tilpassStørrelse();
   synkKalKontroller();
+  synkKamH();
   oppdaterKalStatus();
   settModus("kalibrer");
-  settKalSteg(terreng.perspektiv.kalibrert ? "kontroll" : "horisont");
+  settKalSteg(terreng.perspektiv.kalibrert ? "kontroll" : "kart");
 }
 async function fraFil(ev) {
   const fil = ev.target.files?.[0];
@@ -1007,7 +1063,7 @@ $("#fov").addEventListener("input", (e) => {
 $("#bildetype").addEventListener("change", (e) => {
   terreng.byttType(e.target.value);
   nyttTerreng();
-  settKalSteg("horisont");
+  settKalSteg("kart");
 });
 $("#sett-klokke12").addEventListener("click", () => {
   const p = terreng.perspektiv; if (!p?.panorama) return;
@@ -1046,12 +1102,14 @@ function oppdaterKalStatus() {
   const el = $("#kal-status"), p = terreng.perspektiv;
   oppdaterFaner();
   if (!p) { el.textContent = ""; return; }
-  if (!p.ref) { el.className = "status"; el.textContent = "Ikke kalibrert ennå."; return; }
+  if (!p.kalibrert && !p.ref) { el.className = "status"; el.textContent = "Ikke kalibrert ennå – velg kamerahøyde og plasser grunnpunkter i bildet (① og ②)."; return; }
   if (!p.kalibrert) { el.className = "status adv"; el.textContent = "Referansepunktet ligger over horisonten – flytt det."; return; }
   const h = p.kamerahøyde;
   const fornuftig = h > 0.3 && h < 50; // liggende/stående (~0,3–2 m) eller stilling på høyde
   el.className = `status ${fornuftig ? "ok" : "adv"}`;
-  el.innerHTML = `Kalibrert. Beregnet kamerahøyde: <b>${h.toFixed(2).replace(".", ",")} m</b>` +
+  const kilde = p.kamH == null ? "fra kjent avstand" : p.kamHAuto ? "beregnet fra grunnpunktene" : "valgt";
+  el.innerHTML = `Kalibrert. Kamerahøyde: <b>${h.toFixed(2).replace(".", ",")} m</b> (${kilde})` +
+    (p.dem ? " · med terrengdata" : "") +
     (fornuftig ? "" : "<br>Urimelig høyde – sjekk horisont, avstand eller synsfelt.");
 }
 
@@ -1376,10 +1434,13 @@ function visGrunnpunktliste() {
       b.title = hvor === "bilde" ? "Plasser i bildet" : "Plasser i skissen";
       return b;
     };
-    li.append(navn, plasser("bilde"), plasser("skisse"),
+    const iKartKnapp = knapp("🌍", () => { tilstand.kart.plasserGp = gp.id; tilstand.skisse.plasser = null; if (tilstand.skisse.på) settSkisse(false); settKalSteg("kart"); }, "liten");
+    iKartKnapp.title = "Plasser i kartet";
+    li.append(navn, plasser("bilde"), plasser("skisse"), iKartKnapp,
       knapp("Slett", () => { grunnpunkter.fjern(gp.id); if (pl?.id === gp.id) tilstand.skisse.plasser = null; visGrunnpunktliste(); visGrunnpunktvalg(); tegnPåNytt(); }, "liten"));
     ol.append(li);
   }
+  visKartGpListe();
 }
 
 /** Knapper for å velge grunnpunkt i Øv – nærmest der man pekte først. */
@@ -1398,7 +1459,7 @@ function visGrunnpunktvalg() {
     el.append(k);
   }
   if (!liste.length) {
-    const i = document.createElement("p"); i.className = "info"; i.textContent = "Ingen grunnpunkter – legg dem inn under Kalibrer ④, eller pek og legg til her.";
+    const i = document.createElement("p"); i.className = "info"; i.textContent = "Ingen grunnpunkter – legg dem inn under Kalibrer ① og ②, eller pek og legg til her.";
     el.append(i);
   }
   $("#gp-nytt").hidden = !gpT.pekt;
@@ -1408,7 +1469,7 @@ function velgGrunnpunkt(id) {
   const gp = grunnpunkter.finn(id), p = terreng.perspektiv;
   if (!gp || !p?.kalibrert) return;
   const b = grunnpunkter.bakke(gp, p);
-  if (!b) { visHint("Grunnpunktet ligger over horisonten – flytt det under Kalibrer ④", 2500); return; }
+  if (!b) { visHint("Grunnpunktet ligger over horisonten – flytt det under Kalibrer ②", 2500); return; }
   tilstand.gp.valgt = id;
   velg("#gp-valg", id);
   buss.send({ type: "grunnpunkt", navn: gp.navn, x: +b.x.toFixed(1), z: +b.z.toFixed(1) });
@@ -1463,12 +1524,221 @@ $("#se-rundt").addEventListener("click", () => {
   tegnPåNytt();
 });
 
-// ---------------------------------------------------------------- kart / GPS (Kalibrer ⑤)
+// ---------------------------------------------------------------- kalibrering fra kart og grunnpunkter
+// Flyten: ① Kart/GPS (kamerasted, retning, kamerahøyde, grunnpunkter, terrengdata) → ② Grunnpunkter (foten av
+// dem i bildet) → ③ Horisont (beregnet, kan justeres) → ④ Kontroll.
+const KAMH = [["Liggende", 0.4], ["Stående", 1.6], ["Stilling", 3], ["Høyt", 10]];
+const komma = (v, d = 1) => v.toFixed(d).replace(".", ",");
+const avstandM = (a, b) => Math.hypot((a.lon - b.lon) * 111320 * Math.cos(a.lat * Math.PI / 180), (a.lat - b.lat) * 110540);
+
+for (const [navn, v] of KAMH) {
+  const b = knapp(`${navn} ${komma(v)} m`, () => settKamH(v)); b.dataset.v = String(v);
+  $("#kamh-valg").append(b);
+}
+{ const b = knapp("Auto", () => settKamH(null)); b.dataset.v = "auto"; $("#kamh-valg").append(b); }
+
+function settKamH(v) {
+  const p = terreng.perspektiv; if (!p) return;
+  p.kamHAuto = v == null;
+  p.kamH = v == null ? null : Math.max(0.2, Math.min(60, Math.round(v * 100) / 100));
+  if (p.kamH != null) p.ref = null; // kamerahøyden er oppgitt: kjent avstand trengs ikke
+  p.lagre(terreng.bildeId);
+  synkKamH();
+  autoKalibrer();
+  oppdaterKalStatus(); oppdaterFaner(); tegnPåNytt();
+}
+function synkKamH() {
+  const p = terreng.perspektiv; if (!p) return;
+  const auto = p.kamHAuto || p.kamH == null;
+  velg("#kamh-valg", auto ? "auto" : p.kamH);
+  $("#kamh-verdi").textContent = p.kamH == null ? (p.kalibrert ? `${komma(p.kamerahøyde, 2)} m` : "Auto") : `${auto ? "≈ " : ""}${komma(p.kamH, 2)} m`;
+}
+$("#kamh-minus").addEventListener("click", () => { const h = terreng.perspektiv.kamerahøyde ?? 1.6; settKamH(h - (h <= 3 ? 0.1 : 0.5)); });
+$("#kamh-pluss").addEventListener("click", () => { const h = terreng.perspektiv.kamerahøyde ?? 1.6; settKamH(h + (h < 3 ? 0.1 : 0.5)); });
+
+/** Grunnpunktene som ligger både i kartet og i bildet, og kalibreringen de gir (uten å endre noe). */
+function kalGrunnlag() {
+  const p = terreng.perspektiv;
+  const pk = grunnpunkter.liste.filter((gp) => grunnpunkter.harKart(gp) && grunnpunkter.harBilde(gp)).map((gp) => {
+    const q = kartoppsett.tilLokal(gp.lat, gp.lon);
+    return { navn: gp.navn, x: q.x, z: q.z, v: gp.v * p.høyde };
+  });
+  return { pk, r: horisontFraPunkter(p, pk, { kamH: p.kamHAuto ? null : p.kamH, dem: p.dem }) };
+}
+function kalTekst(r) {
+  const verst = [...r.brukt].sort((a, b) => Math.abs(b.feil) - Math.abs(a.feil))[0];
+  const stor = r.rest > terreng.perspektiv.høyde * 0.004;
+  return {
+    klasse: stor ? "adv" : "ok",
+    tekst: `Horisonten er beregnet fra ${r.n} grunnpunkt (kamerahøyde ${komma(r.kamH, 2)} m, avvik ±${komma(r.rest)} px).` +
+      (stor ? ` Størst avvik: «${verst.navn}» – sjekk plasseringen i bildet og i kartet.` : ""),
+  };
+}
+/** Regn ut horisonten (og kamerahøyden hvis den ikke er valgt) fra grunnpunkter som er plassert i både kart og bilde. */
+function autoKalibrer({ melding = false } = {}) {
+  const p = terreng.perspektiv;
+  if (!p || !kartoppsett.klar) return null;
+  const { r } = kalGrunnlag();
+  if (r.feil) { if (melding) visHint(r.feil, 3200); visGpKalStatus(); return null; }
+  p.horisontY = r.yH;
+  if (p.kamHAuto || p.kamH == null) { p.kamH = r.kamH; p.kamHAuto = true; p.ref = null; }
+  p.lagre(terreng.bildeId);
+  synkKamH(); oppdaterKalStatus(); visGpKalStatus(); oppdaterFaner(); tegnPåNytt();
+  return r;
+}
+function visGpKalStatus() {
+  const el = $("#gp-kal-status"), p = terreng.perspektiv;
+  if (!p) return;
+  const iKart = grunnpunkter.liste.filter((gp) => grunnpunkter.harKart(gp)).length;
+  const begge = grunnpunkter.liste.filter((gp) => grunnpunkter.harKart(gp) && grunnpunkter.harBilde(gp)).length;
+  let klasse = "", tekst;
+  if (!kartoppsett.klar) tekst = "Sett kamerastedet i kartet (①) for at horisonten kan regnes ut – eller bruk «Uten kart: kjent avstand».";
+  else if (!iKart) tekst = "Ingen grunnpunkter i kartet ennå – legg dem inn i ①, eller lag dem her og plasser dem i kartet med 🌍.";
+  else if (!begge) tekst = `${iKart} grunnpunkt i kartet. Trykk på ett i lista (📷) og så på foten av det i bildet.`;
+  else {
+    const { r } = kalGrunnlag();
+    if (r.feil) { tekst = r.feil; klasse = "adv"; } else ({ tekst, klasse } = kalTekst(r));
+  }
+  el.className = `status ${klasse}`; el.textContent = tekst;
+}
+$("#beregn-horisont").addEventListener("click", () => {
+  if (!kartoppsett.klar) { visHint("Sett kamerastedet i kartet (①) først", 2500); return; }
+  const r = autoKalibrer({ melding: true });
+  if (r) visHint("Horisonten er beregnet fra grunnpunktene", 2000);
+});
+$("#gp-til-kart").addEventListener("click", () => settKalSteg("kart"));
+$("#gp-manuell").addEventListener("click", () => settKalSteg("ref"));
+$("#retn-venstre").addEventListener("click", () => settKartRetning((kartoppsett.retning ?? 0) + 0.5));
+$("#retn-høyre").addEventListener("click", () => settKartRetning((kartoppsett.retning ?? 0) - 0.5));
+$("#vis-silhuett").addEventListener("change", (e) => { tilstand.visSilhuett = e.target.checked; tegnPåNytt(); });
+function synkHorisontKontroller() {
+  $("#retn-seksjon").hidden = !kartoppsett.klar;
+  $("#silhuett-valg").hidden = !terreng.perspektiv?.dem;
+}
+
+/** Grunnpunktene som liste i kart-steget, med knapper for å plassere dem i bildet (📷) og i kartet (🌍). */
+function visKartGpListe() {
+  const ol = $("#kart-gp-liste"), p = terreng.perspektiv;
+  if (!ol) return;
+  ol.replaceChildren();
+  if (!grunnpunkter.liste.length) { const li = document.createElement("li"); li.className = "tom"; li.textContent = "Ingen grunnpunkter ennå – trykk i kartet."; ol.append(li); return; }
+  for (const gp of grunnpunkter.liste) {
+    const li = document.createElement("li"), navn = document.createElement("span"), info = document.createElement("small");
+    const iKart = grunnpunkter.harKart(gp), iBilde = grunnpunkter.harBilde(gp);
+    navn.append(gp.navn);
+    info.textContent = ` · ${iKart && kartoppsett.harSted ? `🌍 ${Math.round(kartoppsett.peiling(gp.lat, gp.lon).avstand / 10) * 10} m` : "🌍 –"} · 📷 ${iBilde ? "✓" : "–"}`;
+    navn.append(info);
+    li.classList.toggle("mangler", !iKart);
+    const kartKnapp = knapp("🌍", () => { tilstand.kart.plasserGp = tilstand.kart.plasserGp === gp.id ? null : gp.id; settHint(); visHint(tilstand.kart.plasserGp ? `Trykk i kartet der «${gp.navn}» ligger` : ""); }, `liten${tilstand.kart.plasserGp === gp.id ? " aktiv" : ""}`);
+    kartKnapp.title = "Plasser i kartet";
+    const bildeKnapp = knapp("📷", () => { tilstand.skisse.plasser = { id: gp.id, hvor: "bilde" }; if (tilstand.skisse.på) settSkisse(false); settKalSteg("grunnpunkter"); visGrunnpunktliste(); }, "liten");
+    bildeKnapp.title = "Plasser i bildet";
+    li.append(navn, kartKnapp, bildeKnapp);
+    ol.append(li);
+  }
+}
+
+// ---------------------------------------------------------------- terrengdata (høyde, skog, bygninger)
+function kobleTerreng() {
+  const p = terreng.perspektiv; if (!p) return;
+  p.dem = null;
+  const d = Terrengmodell.hent(terreng.bildeId);
+  if (d && kartoppsett.harSted && avstandM(d, kartoppsett) < 30) { p.dem = d; d.settRetning(kartoppsett.retning ?? 0); }
+  synkTerrengKontroller(); synkHorisontKontroller();
+}
+function terrengTekst(d) {
+  const [lo, hi] = d.høydespenn, n = d.antall;
+  let t = `Høydedata ±${Math.round(d.radius / 100) / 10} km rundt kamerastedet (${Math.round(lo)} til ${Math.round(hi)} m i forhold til deg)`;
+  if (n.bygg || n.skog) t += `, ${n.bygg} bygninger og ${n.skog} skogflater`;
+  else if (d.kilde?.hindringerFeil) t += ". Skog og bygninger kunne ikke hentes – bare høyde brukes";
+  else if (d.kilde?.hentet && !n.bygg && !n.skog) t += ". Ingen skog/bygninger registrert";
+  return t + ".";
+}
+function synkTerrengKontroller() {
+  const p = terreng.perspektiv, st = $("#terreng-status");
+  if (!p) return;
+  $("#terreng-fjern").hidden = !p.dem;
+  $("#terreng-last").textContent = p.dem ? "⟳ Last ned på nytt" : "⬇ Last ned terreng";
+  if (tilstand.terrengLaster) return;
+  st.textContent = p.dem ? terrengTekst(p.dem)
+    : kartoppsett.harSted ? "Ikke lastet ned. Uten terrengdata regnes bakken som flat."
+    : "Sett kamerastedet først.";
+}
+async function lastTerreng() {
+  if (!kartoppsett.harSted) { visHint("Sett kamerastedet i kartet først", 2200); return; }
+  if (tilstand.terrengLaster) return;
+  const id = terreng.bildeId, st = $("#terreng-status"), kn = $("#terreng-last");
+  tilstand.terrengLaster = true; kn.disabled = true;
+  try {
+    const dem = await hentTerreng(kartoppsett.lat, kartoppsett.lon, {
+      medHindringer: $("#terreng-hindringer").checked,
+      framdrift: (t) => { st.textContent = t; },
+    });
+    if (terreng.bildeId !== id) return; // et annet bilde er valgt underveis
+    dem.settRetning(kartoppsett.retning ?? 0);
+    if (!dem.lagre(id)) visHint("Terrenget ble ikke lagret (nettleserens lagringsplass er full) – det lastes på nytt neste gang", 3500);
+    terreng.perspektiv.dem = dem;
+    silhuettBuf = null;
+  } catch (e) {
+    console.error(e);
+    st.textContent = `Klarte ikke å hente terrenget: ${e.message ?? e}`;
+    tilstand.terrengLaster = false; kn.disabled = false;
+    return;
+  }
+  tilstand.terrengLaster = false; kn.disabled = false;
+  synkTerrengKontroller(); synkHorisontKontroller();
+  autoKalibrer();
+  tegnPåNytt();
+}
+$("#terreng-last").addEventListener("click", lastTerreng);
+$("#terreng-fjern").addEventListener("click", () => {
+  const p = terreng.perspektiv;
+  p.dem = null; Terrengmodell.slett(terreng.bildeId); silhuettBuf = null;
+  synkTerrengKontroller(); synkHorisontKontroller(); oppdaterKalStatus(); tegnPåNytt();
+});
+
+// ---------------------------------------------------------------- min plass (hvor nr. 2 ligger i forhold til skytteren)
+{
+  const korte = { venstre: "Venstre", høyre: "Høyre", bak: "Bak" };
+  for (const [id, pl] of Object.entries(PLASSER)) {
+    const b = knapp(korte[id] ?? pl.navn, () => { våpen.settPlass(id); synkPlass(); tegnPåNytt(); });
+    b.dataset.v = id; b.title = pl.navn;
+    $("#plassvalg").append(b);
+  }
+}
+function synkPlass() {
+  const pl = våpen.plass, info = PLASSER[pl.id];
+  velg("#plassvalg", pl.id);
+  $("#plassinfo").textContent = info ? `Jeg ligger ${info.navn.toLowerCase()}: ${info.tekst}.`
+    : `Egendefinert plass: ${komma(Math.abs(pl.side), 2)} m ${pl.side >= 0 ? "til venstre for" : "til høyre for"} skytteren (MG-en er ${pl.side >= 0 ? "til høyre" : "til venstre"} for meg).`;
+  $("#plass-side").value = pl.side;
+  $("#plass-side-verdi").textContent = `${komma(pl.side, 2)} m`;
+  $("#plass-foran").value = pl.foran ?? 0;
+  $("#plass-foran-verdi").textContent = pl.foran == null ? "auto" : `${komma(pl.foran)} m`;
+}
+function leggInnPlass() {
+  const side = +$("#plass-side").value, foran = +$("#plass-foran").value;
+  våpen.settPlass("egen", { side, foran: foran > 0 ? foran : null });
+  synkPlass(); tegnPåNytt();
+}
+$("#plass-side").addEventListener("input", leggInnPlass);
+$("#plass-foran").addEventListener("input", leggInnPlass);
+synkPlass();
+
+// ---------------------------------------------------------------- kart / GPS (Kalibrer ①)
 const RAD = Math.PI / 180;
 const norm360 = (g) => ((g % 360) + 360) % 360;
 const kartVisning = new KartVisning($("#kart"), {
   trykk(lat, lon) {
     if (tilstand.kart.velgSted || !kartoppsett.harSted) { settKartSted(lat, lon); return; }
+    const pl = tilstand.kart.plasserGp && grunnpunkter.finn(tilstand.kart.plasserGp);
+    if (pl) { // et eksisterende grunnpunkt (fra bildet) plasseres i kartet
+      grunnpunkter.settKart(pl.id, lat, lon, kartoppsett);
+      tilstand.kart.plasserGp = null;
+      visHint(`«${pl.navn}» plassert i kartet (${Math.round(kartoppsett.peiling(lat, lon).avstand)} m)`, 2200);
+      etterGrunnpunktEndring(); autoKalibrer();
+      return;
+    }
     const felt = $("#kart-gp-navn");
     const navn = felt.value.trim() || `Grunnpunkt ${grunnpunkter.liste.length + 1}`;
     grunnpunkter.leggTilKart(navn, lat, lon, kartoppsett);
@@ -1482,7 +1752,7 @@ const kartVisning = new KartVisning($("#kart"), {
     if (underveis) { $("#kart-retning-verdi").textContent = `${Math.round(grader)}°`; return; }
     settKartRetning(grader);
   },
-  flyttPunkt(id, lat, lon) { grunnpunkter.settKart(id, lat, lon, kartoppsett); etterGrunnpunktEndring(); },
+  flyttPunkt(id, lat, lon) { grunnpunkter.settKart(id, lat, lon, kartoppsett); etterGrunnpunktEndring(); autoKalibrer(); },
   velgPunkt(id) {
     const gp = grunnpunkter.finn(id); if (!gp) return;
     const q = grunnpunkter.harKart(gp) ? gp : null;
@@ -1508,19 +1778,23 @@ function settKartSted(lat, lon, fly = true) {
   tilstand.kart.velgSted = false;
   kartoppsett.lagre();
   grunnpunkter.oppdaterFraKart(kartoppsett);
-  synkKartKontroller();
+  const dem = terreng.perspektiv?.dem;
+  if (dem && avstandM(dem, { lat, lon }) > 30) { terreng.perspektiv.dem = null; Terrengmodell.slett(terreng.bildeId); } // terrengdata for et annet sted
+  else dem?.settRetning(kartoppsett.retning);
+  synkKartKontroller(); synkTerrengKontroller(); synkHorisontKontroller();
   if (fly) kartVisning.flyTil(lat, lon);
-  etterGrunnpunktEndring();
+  etterGrunnpunktEndring(); autoKalibrer();
 }
 function settKartRetning(grader) {
   kartoppsett.retning = Math.round(norm360(grader) * 10) / 10;
   kartoppsett.lagre();
   grunnpunkter.oppdaterFraKart(kartoppsett);
-  synkKartKontroller();
-  etterGrunnpunktEndring();
+  terreng.perspektiv?.dem?.settRetning(kartoppsett.retning);
+  synkKartKontroller(); synkHorisontKontroller();
+  etterGrunnpunktEndring(); autoKalibrer();
 }
 function etterGrunnpunktEndring() {
-  visGrunnpunktliste(); visGrunnpunktvalg(); visRefKart();
+  visGrunnpunktliste(); visGrunnpunktvalg(); visRefKart(); visGpKalStatus();
   tegnKart(); settHint(); tegnPåNytt();
 }
 function synkKartKontroller() {
@@ -1591,7 +1865,7 @@ $("#kart-retning-gp").addEventListener("click", () => {
     const ψ = (kartoppsett.peiling(gp.lat, gp.lon).grader - p.vinkelForX(gp.u * p.bredde)) * RAD;
     sx += Math.sin(ψ); sy += Math.cos(ψ); n++;
   }
-  if (!n) { visHint("Trenger minst ett grunnpunkt som er plassert både i kartet og i bildet (📷 under ④)", 3200); return; }
+  if (!n) { visHint("Trenger minst ett grunnpunkt som er plassert både i kartet og i bildet (📷 under ②)", 3200); return; }
   settKartRetning(Math.atan2(sx, sy) / RAD);
   visHint(`Retningen rettet inn etter ${n} grunnpunkt${n === 1 ? "" : "er"}`, 2200);
 });

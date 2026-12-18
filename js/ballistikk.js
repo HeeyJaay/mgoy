@@ -141,12 +141,14 @@ const G = 9.81;
 
 /**
  * Simuler en bane til den treffer bakken (y = 0) eller tMaks er nådd.
- * Returnerer {punkter:[{t,x,y,z,s}], treff:{t,x,z,fart,vel}|null}. s = tilbakelagt banelengde.
+ * bakke(x, z, y) -> høyden (m) på bakken/hindringen i (x, z); uten den er bakken flat på y = 0.
+ * Returnerer {punkter:[{t,x,y,z,s}], treff:{t,x,y,z,s,vel}|null}. s = tilbakelagt banelengde.
  */
-export function simuler(pos, vel, { tMaks = 4, dt = 0.002, lagreHver = 0.004, c = AKTIVT.luftmotstand } = {}) {
+export function simuler(pos, vel, { tMaks = 4, dt = 0.002, lagreHver = 0.004, c = AKTIVT.luftmotstand, bakke = null, stoppZ = null } = {}) {
   let { x, y, z } = pos;
   let vx = vel.x, vy = vel.y, vz = vel.z;
   let t = 0, s = 0, neste = lagreHver;
+  let g0 = bakke ? bakke(x, z, y) : 0;
   const punkter = [{ t: 0, x, y, z, s: 0 }];
   while (t < tMaks) {
     const v = Math.hypot(vx, vy, vz);
@@ -154,12 +156,19 @@ export function simuler(pos, vel, { tMaks = 4, dt = 0.002, lagreHver = 0.004, c 
     vy += (-G - c * v * vy) * dt;
     vz += -c * v * vz * dt;
     const nx = x + vx * dt, ny = y + vy * dt, nz = z + vz * dt;
-    if (ny <= 0) {
-      const f = y / (y - ny);
+    const gy = bakke ? bakke(nx, nz, ny) : 0;
+    if (ny <= gy && y > g0) {
+      const f = Math.max(0, Math.min(1, (y - g0) / ((y - g0) - (ny - gy))));
+      const yh = y + (ny - y) * f;
       x += (nx - x) * f; z += (nz - z) * f; s += v * dt * f; t += dt * f;
-      punkter.push({ t, x, y: 0, z, s });
-      return { punkter, treff: { t, x, z, s, vel: { x: vx, y: vy, z: vz } } };
+      punkter.push({ t, x, y: yh, z, s });
+      return { punkter, treff: { t, x, y: yh, z, s, vel: { x: vx, y: vy, z: vz } } };
     }
+    if (stoppZ != null && nz >= stoppZ) { // ønsket avstand nådd: returner høyden der
+      const f = (stoppZ - z) / (nz - z);
+      return { punkter, treff: null, ved: { t: t + dt * f, y: y + (ny - y) * f } };
+    }
+    g0 = gy;
     x = nx; y = ny; z = nz; s += v * dt; t += dt;
     if (t >= neste) { punkter.push({ t, x, y, z, s }); neste += lagreHver; }
   }
@@ -187,11 +196,29 @@ export function rekkevidde(h, el) {
   return r.treff ? r.treff.z : Infinity;
 }
 
+/** Kulas høyde (m over kamerastedets bakke) etter horisontal avstand D, eller -Infinity hvis den ikke kommer så langt. */
+export function høydeVed(h, el, D, { v0 = AKTIVT.v0, c = AKTIVT.luftmotstand } = {}) {
+  const r = simuler({ x: 0, y: h, z: 0 }, { x: 0, y: v0 * Math.sin(el), z: v0 * Math.cos(el) },
+    { tMaks: 10, dt: 0.004, lagreHver: 100, c, bakke: () => -1e6, stoppZ: D });
+  return r.ved ? r.ved.y : -Infinity;
+}
+
+/** Elevasjon (rad) som treffer høyden yMål på avstand D (mål på høyere/lavere bakke enn kamerastedet). */
+export function løsElevasjonMot(h, D, yMål, valg = {}) {
+  let lo = -0.6, hi = 0.5;
+  for (let i = 0; i < 30; i++) {
+    const m = (lo + hi) / 2;
+    (høydeVed(h, m, D, valg) < yMål ? (lo = m) : (hi = m));
+  }
+  return (lo + hi) / 2;
+}
+
 /**
  * Finn elevasjonsvinkel (rad) som gir nedslag på horisontal avstand D fra munningen,
  * når munningen står h meter over bakken. Halveringsmetode.
  */
-export function løsElevasjon(h, D) {
+export function løsElevasjon(h, D, yMål = 0) {
+  if (yMål) return løsElevasjonMot(h, D, yMål);
   let lo = -0.6, hi = 0.3;
   for (let i = 0; i < 30; i++) {
     const m = (lo + hi) / 2;

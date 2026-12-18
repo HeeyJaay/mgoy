@@ -29,6 +29,9 @@ export class Perspektiv {
     // Hullkamera: horisontalt synsfelt. Sylinder: grader panoramaet dekker. Equirekt: alltid 360.
     this.fovGrader = type === "pinhole" ? 66 : type === "sylinder" ? 180 : 360;
     this.senterU = 0.5;       // klokka 12 som andel av bildebredden (panorama)
+    this.kamH = null;         // kjent kamerahøyde over bakken (m); null = utledes fra referansepunktet
+    this.kamHAuto = true;     // true: kamH er ikke valgt av brukeren, men regnes ut fra grunnpunktene
+    this.dem = null;          // Terrengmodell (terrengdata.js): høyde over kamerastedets bakke, hindringer
   }
 
   get panorama() { return this.type !== "pinhole"; }
@@ -43,9 +46,10 @@ export class Perspektiv {
   get rammeBredde() { return this.panorama ? 2 * this.f * Math.tan(33 * RAD) : this.bredde; }
   /** k = f·h for pinhole/sylinder (y - yH = k / avstand). */
   get k() { return this.kalibrert ? this.f * this.kamerahøyde : null; }
-  get kalibrert() { return !!this.ref && this.ref.y > this.horisontY + 1; }
-  /** Kamerahøyde i meter, fra referansepunktet. */
+  get kalibrert() { return this.kamH != null || (!!this.ref && this.ref.y > this.horisontY + 1); }
+  /** Kamerahøyde i meter: oppgitt (kamH), ellers regnet ut fra referansepunktet og horisonten. */
   get kamerahøyde() {
+    if (this.kamH != null) return this.kamH;
     if (!this.kalibrert) return null;
     const dy = this.ref.y - this.horisontY;
     return this.type === "equirekt" ? this.ref.avstand * Math.tan(dy / this.f) : dy * this.ref.avstand / this.f;
@@ -88,6 +92,10 @@ export class Perspektiv {
    */
   tilBakke(x, y, { bak = false } = {}) {
     if (!this.kalibrert) return null;
+    if (this.dem) {
+      const r = this.tilBakkeTerreng(x, y, bak);
+      if (r !== undefined) return r;
+    }
     const r0 = this.avstandForY(y);
     if (r0 == null) return null;
     if (!this.panorama) return { avstand: r0, sideavvik: (x - this.xC) * r0 / this.f, r: Math.hypot(r0, (x - this.xC) * r0 / this.f) };
@@ -96,11 +104,39 @@ export class Perspektiv {
     return { avstand: r0 * Math.cos(θ), sideavvik: r0 * Math.sin(θ), r: r0 };
   }
 
+  /**
+   * Som tilBakke, men mot terrengmodellen: følg synsstrålen til den treffer bakken (høyden fra this.dem).
+   * Returnerer undefined når strålen ikke treffer terrenget innenfor modellen og går nedover (da brukes flat mark).
+   */
+  tilBakkeTerreng(x, y, bak) {
+    const [dx, dy, dz] = this.stråle(x, y), h = this.kamerahøyde, hd = Math.hypot(dx, dz);
+    if (hd < 1e-6) return null;
+    if (this.panorama) { if (!bak && Math.cos(this.asimut(x)) < 0.05) return null; }
+    else if (dz <= 1e-4) return null;
+    const sx = dx / hd, sz = dz / hd, helning = dy / hd, maks = this.dem.radius;
+    const over = (s) => h + helning * s - this.dem.høyde(sx * s, sz * s);
+    let s = 2, forrige = 0, steg = 1.5;
+    if (over(s) <= 0) return { avstand: sz * s, sideavvik: sx * s, r: s };
+    while (s < maks) {
+      forrige = s; s += steg; steg = Math.min(25, steg * 1.04);
+      if (over(s) <= 0) {
+        let lo = forrige, hi = s;
+        for (let i = 0; i < 22; i++) { const m = (lo + hi) / 2; (over(m) > 0 ? (lo = m) : (hi = m)); }
+        const t = (lo + hi) / 2;
+        return { avstand: sz * t, sideavvik: sx * t, r: t };
+      }
+    }
+    return helning < 0 ? undefined : null;
+  }
+
+  /** Høyden (m) av bakken i punktet (x, z) over kamerastedets bakke. 0 uten terrengmodell. */
+  grunnY(x, z) { return this.dem ? this.dem.høyde(x, z) : 0; }
+
   /** {avstand, sideavvik} -> bildepunkt {x, y}. */
   tilBilde(avstand, sideavvik = 0) {
     if (!this.kalibrert) return null;
     if (!this.panorama && avstand <= 0) return null;
-    return this.punkt(sideavvik, 0, avstand);
+    return this.punkt(sideavvik, this.grunnY(sideavvik, avstand), avstand);
   }
 
   /**
@@ -149,6 +185,8 @@ export class Perspektiv {
       ref: this.ref && { x: this.ref.x / this.bredde, y: this.ref.y / this.høyde, avstand: this.ref.avstand },
       fov: this.fovGrader,
       senter: this.senterU,
+      kamH: this.kamH,
+      kamHAuto: this.kamHAuto,
     };
   }
   fraJSON(d) {
@@ -158,6 +196,8 @@ export class Perspektiv {
     this.ref = d.ref ? { x: d.ref.x * this.bredde, y: d.ref.y * this.høyde, avstand: d.ref.avstand } : null;
     if (d.fov) this.fovGrader = d.fov;
     if (d.senter != null) this.senterU = d.senter;
+    this.kamH = d.kamH ?? null;
+    this.kamHAuto = d.kamHAuto ?? (d.kamH == null);
   }
   lagre(bildeId) {
     try { localStorage.setItem(`${LAGRINGSNØKKEL}.${bildeId}`, JSON.stringify(this.tilJSON())); } catch {}

@@ -82,30 +82,39 @@
           </select>
         </label>
         <div class="steg">
-          <button class="knapp" data-steg="horisont">① Horisont</button>
-          <button class="knapp" data-steg="ref">② Kjent avstand</button>
-          <button class="knapp" data-steg="kontroll">③ Kontroll</button>
-          <button class="knapp" data-steg="grunnpunkter">④ Grunnpunkter</button>
-          <button class="knapp" data-steg="kart">⑤ Kart / GPS</button>
+          <button class="knapp" data-steg="kart">① Kart / GPS</button>
+          <button class="knapp" data-steg="grunnpunkter">② Grunnpunkter</button>
+          <button class="knapp" data-steg="horisont">③ Horisont</button>
+          <button class="knapp" data-steg="kontroll">④ Kontroll</button>
         </div>
 
         <div data-stegpanel="horisont">
-          <p class="info">Dra i bildet til den gule linja ligger på horisonten
-            (der flatt terreng ville møtt himmelen).</p>
+          <p class="info" id="horisont-info">Den gule linja er horisonten (flatt terreng på øyehøyde). Den beregnes ut fra
+            grunnpunktene og kamerahøyden – dra i bildet eller bruk ▲ ▼ til den passer med bildet.</p>
+          <button class="knapp primær" id="beregn-horisont">🧮 Beregn horisont fra grunnpunktene</button>
           <div class="rad">
             <button class="knapp" id="horisont-opp">▲ Opp</button>
             <button class="knapp" id="horisont-ned">▼ Ned</button>
           </div>
+          <div id="retn-seksjon" hidden>
+            <div class="etikett">Drei retningen <span class="forklaring">(så terrenglinja og bildet passer sideveis)</span></div>
+            <div class="rad">
+              <button class="knapp" id="retn-venstre">◀ 0,5°</button>
+              <button class="knapp" id="retn-høyre">0,5° ▶</button>
+            </div>
+          </div>
+          <label class="avkrysning" id="silhuett-valg" hidden><input type="checkbox" id="vis-silhuett" checked> Vis terrenglinja fra høydedata (blå)</label>
           <div id="pano-klokke" hidden>
             <p class="info">Snu deg i panoramaet (◀ ▶ nede til venstre, eller hold høyre museknapp og dra) til
               hovedretningen er midt i bildet, og trykk:</p>
             <button class="knapp" id="sett-klokke12">🎯 Klokka 12 = midt i bildet</button>
           </div>
-          <button class="knapp primær" data-gå-steg="ref">Neste</button>
+          <button class="knapp primær" data-gå-steg="kontroll">Neste: kontroll</button>
         </div>
 
         <div data-stegpanel="ref">
-          <p class="info">Trykk på et punkt på bakken med kjent avstand, og velg avstanden.</p>
+          <p class="info">Uten kart: trykk på et punkt på bakken med kjent avstand, og velg avstanden. Kamerahøyden regnes
+            da ut fra horisonten.</p>
           <div id="ref-kart-seksjon" hidden>
             <div class="etikett">Avstand fra kartet <span class="forklaring">(velg, og trykk på foten av punktet i bildet)</span></div>
             <div class="rutenett r2" id="ref-kart"></div>
@@ -116,7 +125,8 @@
             <output id="ref-avstand">300 m</output>
             <button class="knapp" id="ref-pluss">+</button>
           </div>
-          <button class="knapp primær" data-gå-steg="kontroll">Neste</button>
+          <button class="knapp primær" data-gå-steg="kontroll">Neste: kontroll</button>
+          <button class="knapp" data-gå-steg="grunnpunkter">↩ Tilbake til grunnpunkter</button>
         </div>
 
         <div data-stegpanel="kontroll">
@@ -125,18 +135,22 @@
             <input type="range" id="fov" min="20" max="100" step="1" value="66">
           </label>
           <label class="avkrysning"><input type="checkbox" id="vis-linjer" checked> Vis avstandslinjer og klokkeretninger</label>
-          <button class="knapp primær" data-gå-steg="grunnpunkter">Neste: grunnpunkter</button>
           <button class="knapp primær stor" data-modus-gå="øv">Ferdig – start øving</button>
         </div>
 
         <div data-stegpanel="grunnpunkter">
-          <p class="info">Grunnpunkter er gjenstander i terrenget som er lette å kjenne igjen (låve, stor stein,
-            veikryss). Skriv navnet og trykk på <b>foten</b> av gjenstanden i bildet – eller bytt til
-            <b>🗺 Skisse</b> (nede til venstre) og tegn dem inn med avstand. Med 📷/🗺 på et grunnpunkt plasserer du
-            det i den andre visningen.</p>
-          <input type="text" id="gp-navn" class="tekstfelt" placeholder="Navn, f.eks. Stor stein" maxlength="40">
+          <p class="info">Trykk på et grunnpunkt i lista (eller 📷) og så på <b>foten</b> av det i bildet. Punkter du la inn i
+            kartet gir avstand og retning; da regnes horisonten ut selv. Du kan også lage nye grunnpunkter fra det du ser:
+            skriv navnet og trykk i bildet – og så plassere dem i kartet med 🌍.</p>
+          <input type="text" id="gp-navn" class="tekstfelt" placeholder="Nytt grunnpunkt: navn, f.eks. Stor stein" maxlength="40">
           <ol class="gp-liste" id="gp-liste"></ol>
-          <button class="knapp primær stor" data-modus-gå="øv">Ferdig – start øving</button>
+          <div class="status" id="gp-kal-status"></div>
+          <div class="rad">
+            <button class="knapp" id="gp-til-kart">🗺 Til kartet</button>
+            <button class="knapp" id="gp-manuell">Uten kart: kjent avstand</button>
+          </div>
+          <button class="knapp primær" data-gå-steg="horisont">Neste: horisont</button>
+          <button class="knapp" data-modus-gå="øv">Hopp til øving</button>
         </div>
 
         <div data-stegpanel="kart">
@@ -153,8 +167,25 @@
           </label>
           <button class="knapp" id="kart-retning-gp" title="Bruker grunnpunkter som er plassert både i kartet og i bildet">🧭 Rett inn etter grunnpunkter i bildet</button>
           <input type="text" id="kart-gp-navn" class="tekstfelt" placeholder="Navn på nytt grunnpunkt (trykk så i kartet)" maxlength="40">
+          <div class="etikett">Kamerahøyde over bakken <span class="forklaring">(øyehøyde der bildet ble tatt)</span></div>
+          <div class="rutenett r3" id="kamh-valg"></div>
+          <div class="rad tall">
+            <button class="knapp" id="kamh-minus">−</button>
+            <output id="kamh-verdi">Auto</output>
+            <button class="knapp" id="kamh-pluss">+</button>
+          </div>
+          <div class="etikett">Grunnpunkter i kartet</div>
+          <ol class="gp-liste" id="kart-gp-liste"></ol>
           <p class="info liten-info" id="kart-status"></p>
-          <button class="knapp primær" data-gå-steg="grunnpunkter">Se grunnpunktene i bildet</button>
+
+          <div class="etikett">Terrengdata <span class="forklaring">(høyde, skog og bygninger rundt kamerastedet)</span></div>
+          <div class="rad">
+            <button class="knapp" id="terreng-last">⬇ Last ned terreng</button>
+            <button class="knapp" id="terreng-fjern" hidden>Fjern</button>
+          </div>
+          <label class="avkrysning"><input type="checkbox" id="terreng-hindringer" checked> Med skog og bygninger</label>
+          <p class="info liten-info" id="terreng-status"></p>
+          <button class="knapp primær" data-gå-steg="grunnpunkter">Neste: grunnpunkter i bildet</button>
         </div>
 
         <div id="kal-status" class="status"></div>
@@ -162,6 +193,19 @@
 
       <!-- 3 ØV -->
       <section data-panel="øv">
+        <h2>Min plass</h2>
+        <div class="rutenett r3" id="plassvalg"></div>
+        <p class="info liten-info" id="plassinfo"></p>
+        <details class="plassfin">
+          <summary>Finjuster plassen</summary>
+          <label class="glider">Sideveis: <b id="plass-side-verdi">0,55 m</b>
+            <input type="range" id="plass-side" min="-2" max="2" step="0.05" value="0.55">
+          </label>
+          <label class="glider">Framover: <b id="plass-foran-verdi">auto</b>
+            <input type="range" id="plass-foran" min="0" max="6" step="0.1" value="0">
+          </label>
+        </details>
+
         <h2>Våpen</h2>
         <div class="rutenett r2" id="våpenvalg"></div>
         <p class="info liten-info" id="våpeninfo"></p>

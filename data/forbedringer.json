@@ -119,17 +119,24 @@
     "utførtDato": 1796566313691
   },
   {
-    "id": "8b912c1d-feee-426e-b148-45ef4bf37d4e",
-    "tekst": "Skytter skal kunne skyte avhengig av om man gir nye ordre.\nPer nå kan jeg trykke PÅ flere ganger etterhverandre, og det virker som skytteren stopper hver gang jeg trykker, og aldri kommer i gang med skytinga.\nSkytteren bare skyter og gjør det han får beskjed om, og Man akn gi beskjeder midt i en byge, eller like før en uten at det påvirker skytteren aksjon, med mindre det endrer på handlingen MG skytteren akkurat er i ferd med å gjøre, men innenfor fornuftig reaksjonsevne.\nEks.  dersom en gir en melding ett øyeblikk 0,5-1 sekund før skytteren begynner skyte.  Så skyter Skytteren den bygen han planla, deretter medler han at tilbake at han hørte og forstod meldingen Noen ganger  (1 av 5) melder han tilbake \"Gjenta\" Fordi han ikke fikk med seg meldingen",
-    "opprettet": 1796561912060,
-    "utført": false,
-    "utførtDato": null
+    "id": "74f7b8d8-22f7-4e2c-b81b-cd42e9a4c095",
+    "tekst": "Under kalibrering, jeg vil at man skal kunne velge en lokasjon på kart, og plassere observatøren, samt kjente punkter i kartet, og fra dette regne ut posisjoner, vinkler, objektiv i bildet, terrengdata, med vegetasjon og byggninger.  Alt dette for å Skape ett relativt realistisk treningsmiljø/scenario.",
+    "opprettet": 1797588260289,
+    "utført": true,
+    "utførtDato": 1797590887001
   },
   {
-    "id": "dc01fe5f-908a-4d8b-93ed-510b02eeec57",
-    "tekst": "For Carl Gustav trenger vi også Spreng Tempering, dvs. Airburst.",
-    "opprettet": 1796561943894,
-    "utført": false,
-    "utførtDato": null
+    "id": "634c4fce-0d9a-4d40-a015-0690a91b9c74",
+    "tekst": "Kalibreringsrosessen for bilder er veldig forvirrende, den skal være som følger:\nDersom man velger ett bilde, blir man tatt til:\nKart/GPS, her kan man velge hvor man er på kartet.\nP kartet velger man også aktuelle grunnpunkter. Disse fyller inn i listen for grunnpunkter. og beregner avstanden. Man kan også her velge hvor høyt over bakken kameraet står.\nNår dette er gjort blir man tatt til: Grunnpunkter:\nHer får man opp bildet og listen med grunnpunkter. Man kan velge ett grunnpunkt, og plassere det der hvor det hører hjemme i bildet (da på bakken ved grunnpunktet. Videre kan man lage grunnpunkter ut fra hva man ser. Man ahr du mulighet til å gå tilbake til kartet, og plassere disse på riktig sted her.\nMan har nå grunnlag for kart og terrengdata for området man skal trene på. Denne informasjonen kan nå lastes ned, og terreng, vegetasjon, byggninger osv. kan kalkuleres inn for scenarioet.\nMan kalkulerer horisonten og får denne som en linje på skjermen som kan justeres inn for å få det til å matche, slik at terreng, posisjoner og alt blir korrekt. Arti-SimAR gjør noe tilsvarende allerede, se på hvordan denne gjør det.",
+    "opprettet": 1797589034174,
+    "utført": true,
+    "utførtDato": 1797590887001
+  },
+  {
+    "id": "9cd5c6a0-0b59-4035-8d06-f4dc655e980e",
+    "tekst": "Akkurat nå så ligger MGen forran og til høyre for meg, så man ser den i bildet.\nJeg trenger ett oppsett hvor man kan velge hvor man ligger i forhold til skytteren.",
+    "opprettet": 1797589115075,
+    "utført": true,
+    "utførtDato": 1797590887001
   }
 ]

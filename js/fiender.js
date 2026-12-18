@@ -180,8 +180,9 @@ class Soldat {
 
 // ------------------------------------------------------------------ gruppe
 export class Fiender {
-  constructor({ lyd, påTreff, underlag, dis } = {}) {
+  constructor({ lyd, påTreff, underlag, dis, grunn } = {}) {
     this.lyd = lyd;
+    this.grunn = grunn ?? (() => 0); // (x, z) -> bakkens høyde (m) over kamerastedet
     this.underlag = underlag; // (x, z) -> {r, g, b} bakkefargen der soldaten er
     this.dis = dis;           // () -> {r, g, b} fargen like over horisonten (luftperspektiv)
     this.forstørr = false;    // hjelpemodus: minst MIN_PX høye figurer
@@ -241,7 +242,8 @@ export class Fiender {
         if (s.z >= p0.z && s.z < p1.z && p1.z > p0.z) {
           const f = (s.z - p0.z) / (p1.z - p0.z);
           const bx = p0.x + (p1.x - p0.x) * f, by = p0.y + (p1.y - p0.y) * f;
-          if (Math.abs(bx - s.x) < s.treffbredde && by >= 0 && by < s.treffhøyde) { this.registrerTreff(s, t1); continue; }
+          const hø = by - this.grunn(s.x, s.z); // høyde over soldatens bakke
+          if (Math.abs(bx - s.x) < s.treffbredde && hø >= 0 && hø < s.treffhøyde) { this.registrerTreff(s, t1); continue; }
         }
       }
       // Nedslag i dette tidssteget: treff på liggende kropp (kroppen strekker seg bort fra oss) + undertrykking
@@ -286,7 +288,7 @@ export class Fiender {
     g.save();
     g.lineCap = "round"; g.lineJoin = "round";
     for (const s of synlige) {
-      const q = p.punkt(s.x, 0, s.z);
+      const q = p.punkt(s.x, p.grunnY(s.x, s.z), s.z);
       if (!q) continue;
       const fot = tilSkjerm(q.x, q.y);
       const ekte = p.skalaVed(s.x, s.z) * skala;                     // piksler per meter
@@ -437,7 +439,7 @@ export function tegnStartlinje(v, a, b, aktiv) {
   const { g, p, tilSkjerm } = v;
   const pk = [];
   for (let i = 0; i <= 16; i++) {
-    const t = i / 16, q = p.punkt(a.x + (b.x - a.x) * t, 0, a.z + (b.z - a.z) * t);
+    const t = i / 16, X = a.x + (b.x - a.x) * t, Z = a.z + (b.z - a.z) * t, q = p.punkt(X, p.grunnY(X, Z), Z);
     if (q) pk.push(tilSkjerm(q.x, q.y));
   }
   if (!pk.length) return;

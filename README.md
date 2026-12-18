@@ -43,7 +43,9 @@ I Øv starter **🥽 VR** VR-modus. Uten VR-briller heter knappen **🥽 360°**
 | `js/skytter.js` | Simulert skytter: svarer, legger våpenet og skyter salver på kommando |
 | `js/ballistikk.js` | Kulebane for 7,62 mm (luftmotstand + tyngde), elevasjonsløser |
 | `js/vapen.js` | Salver, sporlys (hvert 3. skudd), nedslag, rikosjetter, MG-pipe og munningsflamme |
-| `js/grunnpunkter.js` | Grunnpunkter per terrengbilde, plassert i bildet, i skissen (kart ovenfra) og/eller i kartet (GPS); editor under Kalibrer ④/⑤, målangivelse fra grunnpunkt i Øv |
+| `js/grunnpunkter.js` | Grunnpunkter per terrengbilde, plassert i bildet, i skissen (kart ovenfra) og/eller i kartet (GPS); editor under Kalibrer ①/②, målangivelse fra grunnpunkt i Øv |
+| `js/kalibrering.js` | Regner ut horisont (og kamerahøyde) fra grunnpunkter som ligger både i kartet og i bildet |
+| `js/terrengdata.js` | Terrengmodell: høydedata (Terrarium), skog og bygninger (OpenStreetMap), terrenglinje/silhuett, relieffskisse |
 | `js/granater.js` | 84 mm-ammunisjon til Carl Gustaf: typer, virkning og effekter (eksplosjon, røykteppe, lysgranat) |
 | `js/modell3d.js` | 3D-modell av våpenet (WebGL) i samme perspektiv som scenen; faller tilbake til tegnet pipe |
 | `js/lyd.js` | Syntetisk skuddlyd med terrengekko (Web Audio, ingen lydfiler) |
@@ -103,11 +105,45 @@ y = yH + f · atan(h / r)              (360°)
 ```
 
 Linjer med lik avstand er fortsatt vannrette og klokkeretninger loddrette. `xC` (klokka 12) velges i
-Kalibrer ①. 360°-panorama går rundt sideveis («Se rundt», ◀ ▶). Skyting og fiender foregår i sektoren foran.
+Kalibrer ③. 360°-panorama går rundt sideveis («Se rundt», ◀ ▶). Skyting og fiender foregår i sektoren foran.
 
 ### Kart og GPS
 
-Under Kalibrer ⑤ settes kamerastedet (fra bildets EXIF-GPS, innskrevet, trykk i kartet eller «Min posisjon»)
+Under Kalibrer ① settes kamerastedet (fra bildets EXIF-GPS, innskrevet, trykk i kartet eller «Min posisjon»)
 og kompassretningen til klokka 12 (fra bildet, glidebryter, pila i kartet eller «Rett inn etter grunnpunkter i
 bildet»). Grunnpunkter trykket inn i kartet får retning og avstand fra kamerastedet og plasseres i bildet ut
-fra det. Avstandene kan også brukes som kjent avstand i Kalibrer ②.
+fra det. Avstandene kan også brukes som kjent avstand (uten kart: «Uten kart: kjent avstand» under ②).
+
+### Kalibreringsflyten (Kalibrer ①–④)
+
+1. **Kart / GPS** – kamerasted, retning til klokka 12, *kamerahøyde over bakken* (liggende / stående / stilling / egen verdi,
+   eller «Auto»), grunnpunkter i kartet og nedlasting av terrengdata.
+2. **Grunnpunkter** – velg et grunnpunkt i lista (📷) og trykk på foten av det i bildet; lag nye grunnpunkter fra det du ser
+   og plasser dem i kartet med 🌍. Så snart et grunnpunkt ligger i både kart og bilde, regnes horisonten ut.
+3. **Horisont** – den gule linja er den beregnede horisonten (kan dras/justeres); den blå linja er terrenget fra høydedata.
+   ◀ ▶ dreier retningen sideveis så terrenglinja passer med bildet.
+4. **Kontroll** – trykk i bildet for avstand og retning.
+
+Horisonten beregnes slik: grunnpunkt *i* på avstand *D* og bakkehøyde Δ (fra terrengmodellen) ligger i bilderaden
+`v = yH + f·(h − Δ)/D`, så hvert punkt gir et anslag på `yH`. Er kamerahøyden *h* valgt, brukes snittet; er den «Auto»,
+velges *h* slik at anslagene stemmer best med hverandre (minst to punkter på ulik avstand).
+
+### Terrengdata
+
+«Last ned terreng» (kamerasted må være satt) henter høydedata fra AWS Terrain Tiles (Terrarium, ca. 15 m rutenett,
+±1,5 km) og – hvis tilgjengelig – bygninger og skog fra OpenStreetMap via Overpass. Dataene lagres per bilde i
+`localStorage` og brukes til:
+
+- synsstråler mot terrenget (`Perspektiv.tilBakke`), så avstander i bakker og dalsøkk blir riktige,
+- kulebaner som slår ned i terrenget og stoppes av hus og skog (`simuler(…, {bakke})`), og skyting mot mål i høyden,
+- fienders føtter på terrengets høyde,
+- terrenglinja i Kalibrer ③ og relieffet i skissen.
+
+Bare koordinatene til kamerastedet sendes til tjenestene, og først når du trykker på knappen. Terrenget er grovt
+(ca. 10 m nøyaktighet); skog regnes som 15 m høy og hus som 7 m hvis høyde mangler.
+
+### Min plass (Øv)
+
+Under «Min plass» velger du hvor nr. 2 ligger i forhold til skytteren: **venstre** (MG-en foran og til høyre for deg),
+**høyre** (speilvendt) eller **bak** (MG-en rett foran deg), og kan finjustere sideveis og framover med glidebrytere.
+Valget huskes i nettleseren.
