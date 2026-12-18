@@ -39,6 +39,12 @@
 //
 // Ser skytteren virkelige mål (fiender), legger han seg på målet nærmest meldt retning og avstand
 // med liten feil, så første salve kommer nær målet. Faller målet han skyter på, stanser han selv.
+//
+// AKTIV SKYTTER (aktiv = true): skytteren speider selv. Ser han et mål når han ikke har noe å skyte på, melder
+// han det («Mål! Klokka 1, 300 meter, infanteri!») og skyter innskytingssalve som vanlig. Når nr. 2 melder
+// «Mål bekjempet», leter han straks etter flere mål like ved det som ble bekjempet: ser han ett, melder han det
+// («Ser en til – 15 meter til venstre!») og skyter like etter; ser han ingen, spør han («Ser du noen?»).
+// Hvor lett han oppdager et mål, avhenger av avstand, bevegelse, munningsflammer og om målet ligger nede.
 import { gauss, løsElevasjon, rekkevidde, AKTIVT, velgAmmo } from "./ballistikk.js";
 import { AMMO } from "./granater.js";
 
@@ -67,8 +73,79 @@ export class Skytter {
     this.sikte = null;      // {avstand (m), vinkel (rad, + = høyre)}
     this.tidtakere = new Set();
     this.virkningssalver = 0;
+    this.aktiv = false;
     this.nullstillGaffel();
     buss.på("*", (k, post) => this.motta(k, post));
+    setInterval(() => this.speid(), 700);
+  }
+
+  /** Slå «Aktiv skytter» av/på. */
+  settAktiv(på) { this.aktiv = !!på; }
+
+  /**
+   * Aktiv skytter: se etter mål når han ikke har noe å skyte på. Sannsynligheten for å oppdage et mål i løpet av
+   * en speiderunde (0,7 s) øker med nærhet, bevegelse og munningsflammer, og synker når målet ligger nede.
+   */
+  speid() {
+    if (!this.aktiv || this.opptatt || this.tilstand !== "klar" || this.tidtakere.size || !this.våpen) return;
+    const nå = performance.now();
+    let best = null, bestP = 0;
+    for (const s of this.levendeMål()) {
+      if (Math.abs(Math.atan2(s.x, s.z)) > 1.2) continue; // utenfor det han ser framover
+      const p = this.oppdagSjanse(s, nå);
+      if (Math.random() < p && p > bestP) { best = s; bestP = p; }
+    }
+    if (best) this.engasjer(best, "aktiv_mål");
+  }
+
+  oppdagSjanse(s, nå) {
+    let f = Math.min(1.2, 180 / Math.max(30, s.avstand));
+    if (s.kjøretøy) f *= s.beveger ? 4 : 2.5;
+    else {
+      if (s.beveger) f *= 2;
+      if ((s.blinkTil ?? 0) > nå - 800) f *= 3;
+      if (s.pose?.hode[1] < 0.6) f *= 0.35;
+      if (s.holdtNede?.(nå)) f *= 0.3;
+    }
+    return 1 - Math.exp(-f * 0.7);
+  }
+
+  /** Legg på målet, meld det og skyt innskytingssalve. */
+  engasjer(s, frase, flett = {}) {
+    this.stoppIld();
+    this.leggPå(s);
+    this.nullstillGaffel();
+    this.tilstand = "har_mål";
+    const D = s.avstand, kl = klokke(Math.atan2(s.x, s.z));
+    const hva = s.kjøretøy ? "kjøretøy" : s.type === "mg" ? "MG" : s.type === "skarpskytter" ? "skarpskytter" : "infanteri";
+    this.svar(frase, rand(250, 600), { kl, avst: Math.round(D / 50) * 50, hva, ...flett });
+    this.etter(rand(1500, 2300), () => this.salve());
+  }
+
+  /** Aktiv skytter etter «Mål bekjempet»: let like ved referansepunktet {x, z}. */
+  søkNær(ref) {
+    if (!ref || this.opptatt) return;
+    const D = Math.hypot(ref.x, ref.z), v = Math.atan2(ref.x, ref.z), nå = performance.now();
+    let best = null, bestD = Infinity;
+    for (const s of this.levendeMål()) {
+      const side = (Math.atan2(s.x, s.z) - v) * D, dybde = s.avstand - D;
+      if (Math.abs(side) > 40 || Math.abs(dybde) > Math.max(40, 0.25 * D)) continue;
+      // Han ser rett dit, så sjansen er stor – men en som ligger med hodet nede kan han gå glipp av
+      const p = s.kjøretøy ? 1 : s.holdtNede?.(nå) ? 0.4 : s.pose?.hode[1] < 0.6 ? 0.75 : 0.97;
+      if (Math.random() > p) continue;
+      const d = Math.hypot(s.x - ref.x, s.z - ref.z);
+      if (d < bestD) { best = s; bestD = d; }
+    }
+    if (best) {
+      const side = (Math.atan2(best.x, best.z) - v) * D, dybde = best.avstand - D, deler = [];
+      if (Math.abs(side) >= 4) deler.push(`${Math.max(5, Math.round(Math.abs(side) / 5) * 5)} meter til ${side < 0 ? "venstre" : "høyre"}`);
+      if (Math.abs(dybde) >= 10) deler.push(`${Math.round(Math.abs(dybde) / 10) * 10} meter ${dybde > 0 ? "lenger bort" : "nærmere"}`);
+      this.engasjer(best, "aktiv_nytt", { side: deler.length ? deler.join(", ") : "like ved" });
+    } else {
+      this.mål = null;
+      this.tilstand = "klar";
+      this.svar("aktiv_ingen", rand(500, 900));
+    }
   }
 
   motta(k, post) {
@@ -108,12 +185,15 @@ export class Skytter {
         this.etter(AKTIVT.skarpskytter ? rand(...this.doktrine.skarpskytter.sikte_s) * 1000 : rand(1600, 2400), () => this.salve());
         break;
       }
-      case "bekjempet":
+      case "bekjempet": {
         this.stoppIld();
+        const ref = this.mål ? { x: this.mål.x, z: this.mål.z } : this.sikte ? { x: this.sikte.avstand * Math.sin(this.sikte.vinkel), z: this.sikte.avstand * Math.cos(this.sikte.vinkel) } : null;
         this.mål = null;
         this.tilstand = this.sikte ? "har_mål" : "klar";
         this.svar("bekjempet", rand(300, 500));
+        if (this.aktiv) this.etter(rand(700, 1200), () => this.søkNær(ref));
         break;
+      }
       case "neste_mål": {
         this.stoppIld();
         const neste = this.finnNeste(k.retning);
@@ -319,9 +399,9 @@ export class Skytter {
     this.sveiperTil = performance.now() + t;
   }
 
-  /** Stående/synlige soldater (tom liste hvis ingen fiender). */
+  /** Levende, synlige soldater og kjøretøy (tom liste hvis ingen fiender). */
   levendeMål() {
-    return (this.fiender?.soldater ?? []).filter((s) => s.levende && s.synlig);
+    return this.fiender?.alleMål?.() ?? (this.fiender?.soldater ?? []).filter((s) => s.levende && s.synlig);
   }
 
   /** Soldaten nærmest meldt retning og avstand, hvis noen er rimelig nær. */
@@ -379,6 +459,8 @@ export class Skytter {
     this.mål = soldat; // referanse for «neste mål»
     this.tilstand = "har_mål";
     this.svar("mål_nede", rand(400, 800));
+    // Aktiv skytter: sier ikke nr. 2 noe, leter han videre selv etter en stund
+    if (this.aktiv) this.etter(rand(6000, 9000), () => { if (this.mål === soldat) this.søkNær({ x: soldat.x, z: soldat.z }); });
   }
 
   nullstillGaffel() {
@@ -524,6 +606,11 @@ export function fraGrunnpunkt(gp, klokke, avstand) {
 }
 
 const ILDKOMMANDOER = new Set(["målmelding", "korreksjon", "på", "sveip", "skyt", "gjenta", "neste_mål", "gp_mål"]);
+
+function klokke(rad) {
+  const t = Math.round(rad * 180 / Math.PI / 30);
+  return ((12 + t - 1) % 12 + 12) % 12 + 1;
+}
 
 function klokkeTilRad(klokke) {
   let t = klokke % 12;

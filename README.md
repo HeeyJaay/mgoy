@@ -42,16 +42,20 @@ I Øv starter **🥽 VR** VR-modus. Uten VR-briller heter knappen **🥽 360°**
 | `js/vr.js` | VR-modus (WebXR, Meta Quest) og 360°-visning i nettleseren; kontrolleren peker («Så i lendet») |
 | `js/skytter.js` | Simulert skytter: svarer, legger våpenet og skyter salver på kommando |
 | `js/ballistikk.js` | Kulebane for 7,62 mm (luftmotstand + tyngde), elevasjonsløser |
-| `js/vapen.js` | Salver, sporlys (hvert 3. skudd), nedslag, rikosjetter, MG-pipe og munningsflamme |
+| `js/vapen.js` | Salver, sporlys (hvert 3. skudd), rikosjetter, MG-pipe og munningsflamme; kuler stopper i dekning og vegger |
+| `js/nedslag.js` | Nedslag regnet fra kulebanen: innfallsvinkel og retning styrer sprutet, materialer (gress, jord, grus, snø, vann, tre, mur, betong, metall, glass, vegetasjon …), støv med vind, gnister, varige skademerker i vegger |
+| `js/kjennetegn.js` | Kalibrer ③: linjer (trelinje/vei i bilde og kart), bygg (hjørner i kartet, fot og topp i bildet) og dekning (omriss i bildet med materiale) |
+| `js/tilpasning.js` | «Tilpass til kartet»: retning, horisont, kamerahøyde (og synsfelt) tilpasset grunnpunkter, byggehjørner og linjer |
+| `js/kjoretoy.js` | Fiendtlige kjøretøy (lett / pansret): kjører en rute, stopper, setter av soldater, tar skade |
 | `js/grunnpunkter.js` | Grunnpunkter per terrengbilde, plassert i bildet, i skissen (kart ovenfra) og/eller i kartet (GPS); editor under Kalibrer ①/②, målangivelse fra grunnpunkt i Øv |
 | `js/kalibrering.js` | Regner ut horisont (og kamerahøyde) fra grunnpunkter som ligger både i kartet og i bildet |
 | `js/terrengdata.js` | Terrengmodell: høydedata (Kartverket DTM, ellers Terrarium), skog og bygninger (OpenStreetMap), terrenglinje/silhuett, relieffskisse |
 | `js/granater.js` | 84 mm-ammunisjon til Carl Gustaf: typer, virkning og effekter (eksplosjon, røykteppe, lysgranat) |
 | `js/modell3d.js` | 3D-modell av våpenet (WebGL) i samme perspektiv som scenen; faller tilbake til tegnet pipe |
 | `js/lyd.js` | Syntetisk skuddlyd med terrengekko (Web Audio, ingen lydfiler) |
-| `js/fiender.js` | Animerte fiendtlige soldater: kommer opp fra en tegnet startlinje, rykker fram i byks, skyter tilbake, faller ved treff |
+| `js/fiender.js` | Animerte fiendtlige soldater (infanteri, MG-lag, skarpskytter) og kjøretøy: kommer fra en startlinje, følger en rute eller rykker fram i byks, skyter tilbake, faller ved treff |
 | `js/forbedringer.js` | Forbedringsforslag (knapp øverst til høyre), lagres i `data/forbedringer.json` via serveren, ellers i nettleseren |
-| `js/scenario.js` | Scenariomotor (stub) |
+| `js/scenario.js` | Scenario per bilde: grupper med type, antall, startlinje, rute og tid etter start |
 | `js/aar.js` | Logg/AAR og eksport |
 | `data/doktrine.json` | Kommandoord, rekkefølger, korreksjonssteg, svarfraser (**utkast – må kvalitetssikres**) |
 | `data/scenarioer/*.json` | Øvelser som hendelseskjeder |
@@ -114,15 +118,34 @@ og kompassretningen til klokka 12 (fra bildet, glidebryter, pila i kartet eller 
 bildet»). Grunnpunkter trykket inn i kartet får retning og avstand fra kamerastedet og plasseres i bildet ut
 fra det. Avstandene kan også brukes som kjent avstand (uten kart: «Uten kart: kjent avstand» under ②).
 
-### Kalibreringsflyten (Kalibrer ①–④)
+### Kalibreringsflyten (Kalibrer ①–⑤)
 
 1. **Kart / GPS** – kamerasted, retning til klokka 12, *kamerahøyde over bakken* (liggende / stående / stilling / egen verdi,
    eller «Auto»), grunnpunkter i kartet og nedlasting av terrengdata.
 2. **Grunnpunkter** – velg et grunnpunkt i lista (📷) og trykk på foten av det i bildet; lag nye grunnpunkter fra det du ser
    og plasser dem i kartet med 🌍. Så snart et grunnpunkt ligger i både kart og bilde, regnes horisonten ut.
-3. **Horisont** – den gule linja er den beregnede horisonten (kan dras/justeres); den blå linja er terrenget fra høydedata.
-   ◀ ▶ dreier retningen sideveis så terrenglinja passer med bildet.
-4. **Kontroll** – trykk i bildet for avstand og retning.
+3. **Linjer og bygg** – *linje*: tegn en trelinje, vei eller åkerkant i bildet og den samme i kartet. *Bygg*: trykk hjørnene
+   i kartet, så foten og toppen av veggen ved hvert hjørne i bildet; bygget blir et hinder for kuler og siktelinjer og en
+   dekning i bildet. *Dekning*: tegn omrisset av noe som skjuler det bak (hus, vegg, busker) og velg materiale. Fiender,
+   sporlys og nedslag bak en dekning skjules, og treff i den gir nedslag og skademerker etter materialet.
+   Zoom med 🔍, musehjulet eller to fingre; lupa viser hvor punktet havner, og det settes når du slipper.
+4. **Horisont** – den gule linja er den beregnede horisonten (kan dras/justeres); den blå linja er terrenget fra høydedata.
+   ◀ ▶ dreier retningen sideveis så terrenglinja passer med bildet. **🧮 Tilpass til kartet** justerer horisont og
+   kamerahøyde (og om ønsket retningen og synsfeltet) så grunnpunktene, byggehjørnene og linjene i kartet havner der de
+   er merket i bildet (robust minste kvadrat), og viser snittavviket i piksler og det verste punktet.
+5. **Kontroll** – trykk i bildet for avstand og retning.
+
+### Oppsett
+
+Etter kalibreringen, før øvingen: **Min plass**, **våpen**, **skytter** (vanlig eller *Aktiv skytter*) og **fiender og
+scenario**. Hver gruppe har navn, type (infanteri, MG-lag, skarpskytter, lett eller pansret kjøretøy), antall, tid etter
+start og startlinje (dras i bildet eller i kartet ovenfra). En *rute* trykkes punkt for punkt; uten rute rykker gruppa rett
+mot deg. Kjøretøy setter av soldater når de stopper. I Øv starter **▶ Start scenario** gruppene etter tur, eller en gruppe
+sendes straks med knappen sin.
+
+**Aktiv skytter:** skytteren speider selv. Ser han et mål (lettere når det beveger seg, skyter eller er nært), melder han
+det og skyter. Når nr. 2 melder «Mål bekjempet», leter han straks rundt det bekjempede målet og melder det neste
+(«Ser en til – 15 meter til venstre!»); ser han ingen, spør han («Ser du noen?»).
 
 Horisonten beregnes slik: grunnpunkt *i* på avstand *D* og bakkehøyde Δ (fra terrengmodellen) ligger i bilderaden
 `v = yH + f·(h − Δ)/D`, så hvert punkt gir et anslag på `yH`. Er kamerahøyden *h* valgt, brukes snittet; er den «Auto»,
@@ -145,7 +168,7 @@ ned høydene på nytt. Dataene lagres per bilde i `localStorage` og brukes til:
 
 Bare koordinatene til kamerastedet sendes til tjenestene, og først når du trykker på knappen. Skog regnes som 15 m høy og hus som 7 m hvis høyde mangler.
 
-### Min plass (Øv)
+### Min plass (Oppsett)
 
 Under «Min plass» velger du hvor nr. 2 ligger i forhold til skytteren: **venstre** (MG-en foran og til høyre for deg),
 **høyre** (speilvendt) eller **bak** (skytteren ligger foran deg). Bildet ovenfra viser deg (blå), skytteren, våpenet,

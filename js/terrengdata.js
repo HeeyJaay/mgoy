@@ -37,11 +37,24 @@ export class Terrengmodell {
     this.lat = lat; this.lon = lon; this.radius = radius; this.celle = celle;
     this.N = Math.round(2 * radius / celle) + 1;
     this.høyder = høyder;
+    this.osm = hindringer;      // fra OpenStreetMap (lagres med modellen)
+    this.egne = [];             // bygg brukeren har lagt inn under Kalibrer ③ (lagres for seg)
     this.hindringer = hindringer;
     this.kilde = kilde;
     this.retning = 0;
     this.kos = 1; this.sin = 0;
     this.h0 = this.absHøyde(0, 0);
+    this.bygIndeks();
+  }
+
+  /**
+   * Egne bygg (fra kalibreringen: hjørner i kartet og veggens høyde i bildet). liste = [{t: "bygg", h, p: [[ø, n], …],
+   * materiale, navn}] i ENU rundt kamerastedet. De kommer i tillegg til husene fra OpenStreetMap.
+   */
+  settEgne(liste) {
+    this.egne = liste.map((q) => ({ ...q, egen: true }));
+    this.hindringer = [...this.osm, ...this.egne];
+    this._skisse = null;
     this.bygIndeks();
   }
 
@@ -71,17 +84,20 @@ export class Terrengmodell {
   }
 
   /** Høyden (m) på det som står på bakken i lokale (x, z): hus og skog. 0 hvis ingenting. */
-  hindring(x, z) {
-    if (!this.hindringer.length) return 0;
+  hindring(x, z) { return this.hindringVed(x, z)?.h ?? 0; }
+
+  /** Det høyeste huset/skogflaten i lokale (x, z): {t: "bygg"|"skog", h}, eller null. */
+  hindringVed(x, z) {
+    if (!this.hindringer.length) return null;
     const [ø, n] = this.tilENU(x, z);
     const liste = this.bøtter.get(this.bøtteNøkkel(ø, n));
-    if (!liste) return 0;
-    let maks = 0;
+    if (!liste) return null;
+    let best = null;
     for (const i of liste) {
       const q = this.hindringer[i];
-      if (q.h > maks && ø >= q.min[0] && ø <= q.maks[0] && n >= q.min[1] && n <= q.maks[1] && punktIPolygon(ø, n, q.p)) maks = q.h;
+      if ((!best || q.h > best.h) && ø >= q.min[0] && ø <= q.maks[0] && n >= q.min[1] && n <= q.maks[1] && punktIPolygon(ø, n, q.p)) best = q;
     }
-    return maks;
+    return best;
   }
 
   /** Overflaten (bakke + hus/skog) i lokale (x, z). */
@@ -118,10 +134,10 @@ export class Terrengmodell {
     return maks;
   }
 
-  /** Antall hus og skogflater. */
+  /** Antall hus og skogflater (fra OpenStreetMap). */
   get antall() {
     let h = 0, s = 0;
-    for (const q of this.hindringer) q.t === "bygg" ? h++ : s++;
+    for (const q of this.osm) q.t === "bygg" ? h++ : s++;
     return { bygg: h, skog: s };
   }
 
@@ -156,7 +172,7 @@ export class Terrengmodell {
     g.putImageData(bilde, 0, 0);
     const bane = (p) => { g.beginPath(); p.forEach(([ø, n], i) => { const x = ø / mpp + m, y = m - n / mpp; i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath(); };
     for (const q of this.hindringer) if (q.t === "skog") { bane(q.p); g.fillStyle = "rgba(40,95,45,.55)"; g.fill(); }
-    for (const q of this.hindringer) if (q.t === "bygg") { bane(q.p); g.fillStyle = "#4a4a48"; g.fill(); g.strokeStyle = "#111"; g.lineWidth = 0.6; g.stroke(); }
+    for (const q of this.hindringer) if (q.t === "bygg") { bane(q.p); g.fillStyle = q.egen ? "#8c3b2e" : "#4a4a48"; g.fill(); g.strokeStyle = "#111"; g.lineWidth = 0.6; g.stroke(); }
     return (this._skisse = { lerret: c, meterPerPiksel: mpp, N: W });
   }
 
@@ -167,7 +183,7 @@ export class Terrengmodell {
     return {
       v: 1, lat: this.lat, lon: this.lon, radius: this.radius, celle: this.celle, kilde: this.kilde,
       høyder: base64(new Uint8Array(H.buffer)),
-      hindringer: this.hindringer.map((q) => ({ t: q.t, h: q.h, p: q.p.map(([a, b]) => [Math.round(a * 10) / 10, Math.round(b * 10) / 10]) })),
+      hindringer: this.osm.map((q) => ({ t: q.t, h: q.h, p: q.p.map(([a, b]) => [Math.round(a * 10) / 10, Math.round(b * 10) / 10]) })),
     };
   }
   static fraJSON(d) {

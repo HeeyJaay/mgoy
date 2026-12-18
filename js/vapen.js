@@ -6,6 +6,8 @@ import { AKTIVT as V, simuler, posVed, løsElevasjon, løsElevasjonMot, gauss } 
 import { lagPatronmesher } from "./patroner.js";
 import { effektVarighet, tegnGranatIFlukt, tegnGranatNedslag } from "./granater.js";
 import { Kjede } from "./belte.js";
+import { lagNedslag, tegnNedslag, materialeFraFarge, energiFor, MATERIALER, Skademerker } from "./nedslag.js";
+import { punktIPoly } from "./terreng.js";
 
 const patronmesher = new Map(); // kaliber/båndtype -> mesher (lages én gang)
 const mesherFor = (pt, bånd) => {
@@ -79,6 +81,7 @@ export class Vapen {
     this.påPipeVarsel = null;   // pipa er varm: trenger pipebytte
     this.påPipeKrav = null;     // pipa er for varm: skytteren bytter selv
     this.løseBånd = [];         // tomme DM1-seksjoner som har falt av (MG3)
+    this.skader = new Skademerker(); // varige merker i vegger og dekning
     this.nyttBånd();
     this.nyPipe();
   }
@@ -199,10 +202,8 @@ export class Vapen {
         s.ammo = V.ammo; s.virkning = V.ammo.virkning;
         s.slutt = s.tStart + (bane.treff?.t ?? bane.punkter.at(-1).t) * 1000 + effektVarighet(V.ammo.effekt);
       } else {
-        if (bane.treff) s.sprut = lagSprut(bane.treff, materialeFraFarge(this.underlag(bane.treff.x, bane.treff.z)), s.frø);
-        if (sporlys && bane.treff && Math.random() < 0.4) s.rikosjett = lagRikosjett(bane.treff);
-        s.slutt = s.tStart + Math.max((bane.treff?.t ?? bane.punkter.at(-1).t) * 1000 + STØV_MS, RØYK_MS)
-          + (s.rikosjett ? s.rikosjett.punkter.at(-1).t * 1000 : 0);
+        this.kuttMotDekning(bane);
+        this.lagNedslagFor(s, bane, energiFor(V.kaliber), sporlys);
       }
       this.skudd.push(s);
       this.lyd?.skudd((forsink + i * intervall) / 1000, V.lyd);
@@ -222,7 +223,7 @@ export class Vapen {
     const bakke = p.tilBakke(b.x, b.y);
     let el;
     if (bakke) {
-      const mx = bakke.sideavvik, mz = bakke.avstand, D = Math.hypot(mx - fra.x, mz - fra.z), yT = p.grunnY(mx, mz);
+      const mx = bakke.sideavvik, mz = bakke.avstand, D = Math.hypot(mx - fra.x, mz - fra.z), yT = bakke.y ?? p.grunnY(mx, mz);
       let lo = -0.6, hi = 0.3;
       if (yT) { const e = løsElevasjonMot(fra.y, D, yT, { v0, c }); lo = e; hi = e; } // mål på høyere/lavere bakke
       for (let i = 0; !yT && i < 26; i++) {
@@ -238,11 +239,62 @@ export class Vapen {
     const bane = simuler(fra, { x: v0 * Math.cos(e) * Math.sin(a), y: v0 * Math.sin(e), z: v0 * Math.cos(e) * Math.cos(a) }, { c, bakke: this.bakkeFn() });
     const nå = performance.now();
     const s = { tStart: nå, bane, sporlys: false, frø: Math.random(), rikosjett: null, rifle: true, avfyrt: true };
-    if (bane.treff) s.sprut = lagSprut(bane.treff, materialeFraFarge(this.underlag(bane.treff.x, bane.treff.z)), s.frø);
-    s.slutt = s.tStart + (bane.treff?.t ?? bane.punkter.at(-1).t) * 1000 + STØV_MS;
+    this.kuttMotDekning(bane);
+    this.lagNedslagFor(s, bane, 0.6, false);
     this.skudd.push(s);
     this.lyd?.skudd(0, 1.35);
     return s;
+  }
+
+  /**
+   * Dekning tegnet i bildet (hus, vegg, busker): finn første sted kula når dybden til dekningen i den bildekolonnen
+   * den er i, og der bildepunktet ligger innenfor omrisset. Da stopper kula der (bane.treff.dekning = dekningen).
+   */
+  kuttMotDekning(bane) {
+    const p = this.hentP(), D = p?.dekninger;
+    if (!D?.length) return;
+    const pk = bane.punkter, slutt = bane.treff?.t ?? Infinity;
+    const f = (q, d) => { const b = p.punkt(q.x, q.y, q.z); return b ? { v: p.dybde(q.x, q.z) - d.dybde(b.x), b } : null; };
+    let best = null;
+    for (const d of D) {
+      let forrige = null;
+      for (let i = 0; i < pk.length && pk[i].t <= slutt; i++) {
+        const q = pk[i], r = f(q, d);
+        if (!r) { forrige = null; continue; }
+        if (forrige && forrige.r.v < 0 && r.v >= 0) {
+          let lo = forrige.q.t, hi = q.t;
+          for (let k = 0; k < 20; k++) { const m = (lo + hi) / 2, rm = f(posVed(pk, m), d); (rm && rm.v >= 0 ? (hi = m) : (lo = m)); }
+          const P = posVed(pk, hi), rb = f(P, d);
+          if (rb && punktIPoly(rb.b.x, rb.b.y, d.poly) && (!best || hi < best.t)) best = { t: hi, P, d, a: forrige.q, b: q };
+          break;
+        }
+        forrige = { q, r };
+      }
+    }
+    if (!best) return;
+    const { t, P, d, a, b } = best, dt = Math.max(1e-6, b.t - a.t);
+    bane.punkter = [...pk.filter((q) => q.t < t), P];
+    bane.treff = { t, x: P.x, y: P.y, z: P.z, s: P.s, vel: { x: (b.x - a.x) / dt, y: (b.y - a.y) / dt, z: (b.z - a.z) / dt }, dekning: d };
+  }
+
+  /** Nedslaget for et skudd: underlaget (fargen i bildet), eller veggen/dekningen kula traff. */
+  lagNedslagFor(s, bane, energi, sporlys) {
+    const t = bane.treff;
+    if (!t) { s.slutt = s.tStart + bane.punkter.at(-1).t * 1000 + 300; return; }
+    const p = this.hentP(), dem = p?.dem, grunn = p?.grunnY(t.x, t.z) ?? 0;
+    let navn = null, vegg = false, dekningId = null;
+    if (t.dekning) { navn = t.dekning.materiale; vegg = true; dekningId = t.dekning.id; }
+    else if (dem && t.y - grunn > 0.3) {
+      const v = t.vel, l = Math.hypot(v.x, v.z) || 1;
+      const q = dem.hindringVed(t.x + v.x / l * 0.3, t.z + v.z / l * 0.3) ?? dem.hindringVed(t.x, t.z);
+      if (q) { navn = q.materiale ?? (q.t === "skog" ? "vegetasjon" : "tre"); vegg = true; }
+    }
+    if (!MATERIALER[navn]) { navn = materialeFraFarge(this.underlag(t.x, t.z)); vegg = false; }
+    s.sprut = lagNedslag(t, navn, s.frø, { energi, grunn, vegg });
+    if (vegg) s.merke = { navn, dekningId };
+    const M = MATERIALER[navn];
+    if (sporlys && Math.random() < (vegg ? (M.gnister ? 0.35 : 0.08) : 0.4)) s.rikosjett = lagRikosjett(t, vegg);
+    s.slutt = s.tStart + Math.max(t.t * 1000 + s.sprut.varighet, RØYK_MS) + (s.rikosjett ? s.rikosjett.punkter.at(-1).t * 1000 : 0);
   }
 
   /** Avbryt skudd som ikke er avfyrt ennå. */
@@ -295,6 +347,13 @@ export class Vapen {
         }
       }
       if (this.igjen === 0) { this.stopp(); this.påTomt?.(); }
+    }
+    // Skademerker i vegger/dekning når kula kommer fram
+    for (const sk of this.skudd) {
+      if (sk.merke && !sk.merkeLagt && !sk.stoppet && nå >= sk.tStart + sk.bane.treff.t * 1000) {
+        sk.merkeLagt = true;
+        this.skader.legg(sk.bane.treff, sk.merke.navn, sk.frø, sk.merke.dekningId);
+      }
     }
     const hylserFlyr = this.oppdaterHylser(nå);
     const båndRykker = nå - this.sisteAvfyring < BÅND_RYKK_MS + 20;
@@ -607,20 +666,26 @@ export class Vapen {
     };
   }
 
-  /** Nedslag og sporlys – tegnes oppå terrenget. */
-  tegnScene(v) {
+  /**
+   * Nedslag, skademerker og sporlys – tegnes oppå terrenget. filter(x, z) -> true for det som skal tegnes nå
+   * (ui tegner i lag etter dybde, så dekning i bildet skjuler det som er bak).
+   */
+  tegnScene(v, filter = null) {
     const { g, p, s, nå } = v;
     const proj = this.lagProj(v);
-    const pxm = (z) => p.f / z * s;
+    const pxm = (z) => p.f / Math.max(0.05, p.panorama ? z : z) * s;
+    const med = (x, z) => !filter || filter(x, z);
 
+    this.skader.tegn(g, proj, pxm, filter ? (m) => filter(m.x, m.z) : null);
     for (const sk of this.skudd) {
       const t = sk.bane.treff;
-      const pj = t?.y ? (x, y, z) => proj(x, y + t.y, z) : proj; // nedslaget ligger på bakken (eller hinderet) i treffhøyden
-      if (t && sk.sprut) tegnNedslag(g, pj, pxm, t, sk.sprut, nå - (sk.tStart + t.t * 1000));
+      const pj = t?.y ? (x, y, z) => proj(x, y + t.y, z) : proj; // nedslaget ligger på bakken (eller veggen) i treffhøyden
+      if (t && sk.sprut && !sk.stoppet && med(t.x, t.z)) tegnNedslag(g, pj, pxm, t, sk.sprut, nå - (sk.tStart + t.t * 1000));
       if (sk.ammo) {
         // Granat: prosjektilet i lufta, så nedslaget (eksplosjon, røykteppe eller lysgranat)
-        tegnGranatIFlukt(g, proj, pxm, sk, posVed, (nå - sk.tStart) / 1000);
-        if (t) tegnGranatNedslag(g, pj, pxm, t, sk, nå - (sk.tStart + t.t * 1000));
+        const q = posVed(sk.bane.punkter, (nå - sk.tStart) / 1000);
+        if (med(q.x, q.z)) tegnGranatIFlukt(g, proj, pxm, sk, posVed, (nå - sk.tStart) / 1000);
+        if (t && med(t.x, t.z)) tegnGranatNedslag(g, pj, pxm, t, sk, nå - (sk.tStart + t.t * 1000));
       }
     }
     g.save();
@@ -630,9 +695,9 @@ export class Vapen {
       if (!sk.sporlys) continue;
       const τ = (nå - sk.tStart) / 1000;
       if (τ < 0) continue;
-      const slutt = sk.bane.treff?.t ?? Infinity;
-      if (τ <= slutt) tegnSporlys(g, proj, pxm, sk.bane.punkter, τ, 0, 1);
-      else if (sk.rikosjett) tegnSporlys(g, proj, pxm, sk.rikosjett.punkter, τ - slutt, sk.bane.treff.s, 0.75);
+      const slutt = sk.stoppet?.t ?? sk.bane.treff?.t ?? Infinity;
+      if (τ <= slutt) { const q = posVed(sk.bane.punkter, τ); if (med(q.x, q.z)) tegnSporlys(g, proj, pxm, sk.bane.punkter, τ, 0, 1); }
+      else if (sk.rikosjett && !sk.stoppet) { const q = posVed(sk.rikosjett.punkter, τ - slutt); if (med(q.x, q.z)) tegnSporlys(g, proj, pxm, sk.rikosjett.punkter, τ - slutt, sk.bane.treff.s, 0.75); }
     }
     g.restore();
   }
@@ -966,9 +1031,9 @@ function tegnHylser(g, proj, pxm, hylser, nå) {
   }
 }
 
-function lagRikosjett(treff) {
+function lagRikosjett(treff, vegg = false) {
   const fart = Math.hypot(treff.vel.x, treff.vel.y, treff.vel.z) * (0.3 + Math.random() * 0.25);
-  const retn = Math.atan2(treff.vel.x, treff.vel.z) + gauss() * 0.3;
+  const retn = vegg ? Math.atan2(-treff.vel.x, -treff.vel.z) + gauss() * 0.7 : Math.atan2(treff.vel.x, treff.vel.z) + gauss() * 0.3;
   const opp = 0.06 + Math.random() * 0.35;
   const y0 = treff.y ?? 0;
   return simuler({ x: treff.x, y: y0 + 0.02, z: treff.z },
@@ -999,105 +1064,6 @@ function tegnSporlys(g, proj, pxm, punkter, τ, sTillegg, styrke) {
   g.strokeStyle = `rgba(255,50,10,${0.3 * styrke})`; g.lineWidth = Math.min(12, bredde * 2.6); strek();
   g.strokeStyle = `rgba(255,120,60,${0.9 * styrke})`; g.lineWidth = bredde; strek();
   g.strokeStyle = `rgba(255,230,200,${styrke})`; g.lineWidth = Math.max(1.1, bredde * 0.4); strek();
-}
-
-// ------------------------------------------------------------------ nedslag
-// Hvordan et nedslag ser ut avgjøres mest av underlaget. Fargen i terrengbildet der kula treffer
-// klassifiseres, og nedslaget kaster opp materiale (partikler i kastebaner med tyngdekraft) og
-// eventuelt en liten støvsky – bare på tørt, løst underlag.
-const MATERIALER = {
-  //        partikler       fart (m/s)   farger                                  størrelse (m)   støv: sannsynlighet, farge, alfa, radius (m)
-  gress: { n: [4, 9],   fart: [2, 4.5], farger: ["#4d5e2b", "#5d4a30", "#6f7f3e"], str: [0.03, 0.06], støv: [0.3, "120,100,70", 0.22, 0.45] },
-  jord:  { n: [9, 16],  fart: [3, 6.5], farger: ["#3b2c1e", "#4d3a27", "#2e2418"], str: [0.03, 0.08], støv: [0.6, "110,88,62", 0.3, 0.6] },
-  grus:  { n: [8, 14],  fart: [4, 8],   farger: ["#8a8070", "#a59a7c", "#6e675b"], str: [0.02, 0.05], støv: [0.9, "190,178,150", 0.38, 0.8] },
-  stein: { n: [3, 7],   fart: [6, 12],  farger: ["#8d8d86", "#5f5f5a", "#b0aea4"], str: [0.02, 0.04], støv: [0.5, "200,198,190", 0.25, 0.4] },
-  snø:   { n: [10, 18], fart: [2.5, 6], farger: ["#f4f6f8", "#e2e8ee", "#ffffff"], str: [0.03, 0.07], støv: [0.8, "240,244,248", 0.4, 0.7] },
-  vann:  { n: [12, 22], fart: [3, 7],   farger: ["#e8f0f4", "#cfdde6", "#ffffff"], str: [0.03, 0.06], støv: [0, "", 0, 0], søyle: true },
-};
-
-/** Klassifiser underlaget ut fra gjennomsnittsfargen {r, g, b} i bildet der kula slår ned. */
-export function materialeFraFarge(c) {
-  if (!c) return "gress";
-  const { r, g, b } = c;
-  const maks = Math.max(r, g, b), min = Math.min(r, g, b);
-  const lys = (r + g + b) / 3, metning = maks ? (maks - min) / maks : 0;
-  if (b > r + 12 && b >= g && lys > 60) return "vann";
-  if (lys > 200 && metning < 0.12) return "snø";
-  if (g > r * 1.05 && g > b * 1.15) return "gress";
-  if (metning < 0.12) return lys > 95 ? "stein" : "jord";
-  if (lys > 120 && r >= g && metning < 0.35) return "grus";
-  if (r >= g && lys < 120) return "jord";
-  return lys > 120 ? "grus" : "gress";
-}
-
-/** Lag partiklene for ett nedslag (deterministisk ut fra frø, så det ikke flimrer). */
-function lagSprut(treff, navn, frø) {
-  const M = MATERIALER[navn] ?? MATERIALER.gress;
-  let x = Math.floor(frø * 2147483646) + 1;
-  const tilf = () => ((x = (x * 16807) % 2147483647) / 2147483647);
-  const mellom = ([a, b]) => a + tilf() * (b - a);
-  const styrke = 0.55 + tilf() * 0.9; // variasjon fra nedslag til nedslag
-  const retn = Math.atan2(treff.vel.x, treff.vel.z); // kulas retning: materialet kastes mest framover
-  const partikler = [];
-  const n = Math.round(mellom(M.n) * styrke);
-  for (let i = 0; i < n; i++) {
-    const fart = mellom(M.fart) * (0.6 + 0.5 * styrke);
-    const opp = M.søyle ? 1.25 + tilf() * 0.25 : 0.75 + tilf() * 0.65; // elevasjon (rad)
-    const side = retn + (tilf() - 0.5) * (M.søyle ? 1.2 : 2.2);
-    const h = fart * Math.cos(opp);
-    const vy = fart * Math.sin(opp);
-    partikler.push({
-      vx: h * Math.sin(side), vz: h * Math.cos(side), vy,
-      tLand: (vy + Math.sqrt(vy * vy + 2 * 9.81 * 0.02)) / 9.81,
-      str: mellom(M.str), farge: M.farger[Math.floor(tilf() * M.farger.length)],
-    });
-  }
-  const [p, farge, alfa, radius] = M.støv;
-  const støv = tilf() < p * Math.min(1, styrke) ? { farge, alfa: alfa * (0.7 + 0.5 * tilf()), r: radius * (0.6 + 0.6 * styrke), drift: (tilf() - 0.3) * 0.5 } : null;
-  return { navn, partikler, støv, søyle: M.søyle ? 0.6 + 0.6 * styrke : 0 };
-}
-
-function tegnNedslag(g, proj, pxm, t, sprut, alderMs) {
-  if (alderMs < 0 || alderMs > STØV_MS) return;
-  const a = alderMs / 1000, k = pxm(t.z);
-  // Støvsky: liten, stiger litt, driver med vinden og blekner
-  const st = sprut.støv;
-  if (st && a > 0.04) {
-    const v = (a - 0.04) / (STØV_MS / 1000);
-    const r = st.r * (0.35 + 0.65 * Math.sqrt(v) + 0.6 * v);
-    const q = proj(t.x + st.drift * a, r * 0.6 + a * 0.15, t.z);
-    if (q) {
-      g.fillStyle = `rgba(${st.farge},${st.alfa * Math.pow(1 - v, 1.6)})`;
-      g.beginPath(); g.ellipse(q.x, q.y, Math.max(1.2, r * k * 1.15), Math.max(1, r * k * 0.85), 0, 0, Math.PI * 2); g.fill();
-    }
-  }
-  // Vannsøyle: hvit sprut som stiger og faller
-  if (sprut.søyle && a < 0.9) {
-    const h = sprut.søyle * Math.sin(Math.PI * Math.min(1, a / 0.9));
-    const b = proj(t.x, 0, t.z), o = proj(t.x, h, t.z);
-    if (b && o) {
-      g.strokeStyle = `rgba(240,246,250,${0.75 * (1 - a / 0.9)})`;
-      g.lineWidth = Math.max(1.5, 0.12 * k); g.lineCap = "round";
-      g.beginPath(); g.moveTo(b.x, b.y); g.lineTo(o.x, o.y); g.stroke();
-    }
-  }
-  // Materiale som kastes opp i kastebaner og faller ned igjen
-  g.lineCap = "round";
-  for (const pt of sprut.partikler) {
-    if (a > pt.tLand + 0.15) continue;
-    const pos = (τ) => {
-      τ = Math.min(τ, pt.tLand);
-      return proj(t.x + pt.vx * τ, Math.max(0, 0.02 + pt.vy * τ - 4.905 * τ * τ), t.z + pt.vz * τ);
-    };
-    const q = pos(a), q0 = pos(Math.max(0, a - 0.035)); // kort bevegelsesuskarphet
-    if (!q || !q0) continue;
-    const alfa = a > pt.tLand ? 1 - (a - pt.tLand) / 0.15 : 1;
-    g.globalAlpha = alfa;
-    g.strokeStyle = pt.farge;
-    g.lineWidth = Math.max(1, Math.min(4, pt.str * k));
-    g.beginPath(); g.moveTo(q0.x, q0.y); g.lineTo(q.x + 0.01, q.y); g.stroke();
-  }
-  g.globalAlpha = 1;
 }
 
 /** Tegn en sylinder mellom to 3D-punkter (perspektivisk tykkelse) med lys ovenfra. */

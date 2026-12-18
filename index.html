@@ -14,7 +14,8 @@
     <nav class="faner" role="tablist">
       <button class="fane" data-modus="terreng" role="tab">1 Terreng</button>
       <button class="fane" data-modus="kalibrer" role="tab">2 Kalibrer</button>
-      <button class="fane" data-modus="øv" role="tab">3 Øv</button>
+      <button class="fane" data-modus="oppsett" role="tab">3 Oppsett</button>
+      <button class="fane" data-modus="øv" role="tab">4 Øv</button>
     </nav>
     <button class="fane lyd" id="lyd" aria-label="Lyd">🔊</button>
     <button class="fane forbedring" id="forbedringer" aria-label="Forbedringsforslag">💡<span class="fb-etikett"> Forbedringer</span> <span class="teller" hidden></span></button>
@@ -47,6 +48,8 @@
         <button class="knapp" id="vr" title="Se scenen i VR-briller (Meta Quest) – eller som 360°-visning i nettleseren" hidden>🥽 VR</button>
         <button class="knapp" id="pano-venstre" title="Snu deg mot venstre i panoramaet" hidden>◀ Snu</button>
         <button class="knapp" id="pano-høyre" title="Snu deg mot høyre i panoramaet" hidden>Snu ▶</button>
+        <button class="knapp" id="zoom-ut" title="Zoom ut (musehjul / knip med to fingre)" hidden>🔍−</button>
+        <button class="knapp" id="zoom-inn" title="Zoom inn (musehjul / knip med to fingre). Dra med høyre museknapp eller to fingre for å flytte." hidden>🔍+</button>
       </div>
     </div>
 
@@ -84,14 +87,19 @@
         <div class="steg">
           <button class="knapp" data-steg="kart">① Kart / GPS</button>
           <button class="knapp" data-steg="grunnpunkter">② Grunnpunkter</button>
-          <button class="knapp" data-steg="horisont">③ Horisont</button>
-          <button class="knapp" data-steg="kontroll">④ Kontroll</button>
+          <button class="knapp" data-steg="kjennetegn">③ Linjer og bygg</button>
+          <button class="knapp" data-steg="horisont">④ Horisont</button>
+          <button class="knapp" data-steg="kontroll">⑤ Kontroll</button>
         </div>
 
         <div data-stegpanel="horisont">
           <p class="info" id="horisont-info">Den gule linja er horisonten (flatt terreng på øyehøyde). Den beregnes ut fra
             grunnpunktene og kamerahøyden – dra i bildet eller bruk ▲ ▼ til den passer med bildet.</p>
-          <button class="knapp primær" id="beregn-horisont">🧮 Beregn horisont fra grunnpunktene</button>
+          <div class="etikett">Tilpass til kartet <span class="forklaring">(grunnpunkter, byggenes hjørner og linjer)</span></div>
+          <label class="avkrysning"><input type="checkbox" id="tp-retning" checked> Juster retningen til klokka 12</label>
+          <label class="avkrysning" id="tp-fov-valg"><input type="checkbox" id="tp-fov"> Juster kameraets synsfelt</label>
+          <button class="knapp primær" id="beregn-horisont">🧮 Tilpass til kartet</button>
+          <p class="info liten-info" id="tp-status"></p>
           <div class="rad">
             <button class="knapp" id="horisont-opp">▲ Opp</button>
             <button class="knapp" id="horisont-ned">▼ Ned</button>
@@ -135,7 +143,33 @@
             <input type="range" id="fov" min="20" max="100" step="1" value="66">
           </label>
           <label class="avkrysning"><input type="checkbox" id="vis-linjer" checked> Vis avstandslinjer og klokkeretninger</label>
-          <button class="knapp primær stor" data-modus-gå="øv">Ferdig – start øving</button>
+          <button class="knapp primær stor" data-modus-gå="oppsett">Neste: oppsett</button>
+        </div>
+
+        <div data-stegpanel="kjennetegn">
+          <p class="info">Linjer og bygg gjør kalibreringen mot kartet mer nøyaktig. <b>Linje</b>: tegn en trelinje, vei
+            eller åkerkant i bildet, og så den samme i kartet. <b>Bygg</b>: trykk hjørnene i kartet, og så foten og toppen av
+            veggen ved hvert hjørne i bildet – bygget blir da også et hinder for kuler og siktelinjer. <b>Dekning</b>: tegn
+            omrisset av noe som skjuler det bak (hus, vegg, busker) og velg materiale.</p>
+          <div class="rad">
+            <button class="knapp" id="kj-ny-linje">＋ Linje</button>
+            <button class="knapp" id="kj-nytt-bygg">＋ Bygg</button>
+            <button class="knapp" id="kj-ny-dekning">＋ Dekning</button>
+          </div>
+          <input type="text" id="kj-navn" class="tekstfelt" placeholder="Navn (valgfritt), f.eks. Trelinja, Låven" maxlength="40">
+          <div id="kj-aktiv" class="status kj-aktiv" hidden>
+            <div id="kj-tekst"></div>
+            <div class="rad">
+              <button class="knapp liten" id="kj-angre">↶ Angre</button>
+              <button class="knapp liten" id="kj-hopp">Hopp over</button>
+              <button class="knapp liten primær" id="kj-ferdig">Ferdig ✓</button>
+              <button class="knapp liten" id="kj-avbryt">Avbryt</button>
+            </div>
+          </div>
+          <ol class="gp-liste" id="kj-liste"></ol>
+          <p class="info liten-info">Tips: zoom inn med 🔍+ (eller musehjul / to fingre) for å treffe nøyaktig. Mens du
+            holder fingeren nede, viser lupa hvor punktet havner – det settes når du slipper.</p>
+          <button class="knapp primær" data-gå-steg="horisont">Neste: horisont og tilpasning</button>
         </div>
 
         <div data-stegpanel="grunnpunkter">
@@ -149,8 +183,8 @@
             <button class="knapp" id="gp-til-kart">🗺 Til kartet</button>
             <button class="knapp" id="gp-manuell">Uten kart: kjent avstand</button>
           </div>
-          <button class="knapp primær" data-gå-steg="horisont">Neste: horisont</button>
-          <button class="knapp" data-modus-gå="øv">Hopp til øving</button>
+          <button class="knapp primær" data-gå-steg="kjennetegn">Neste: linjer og bygg</button>
+          <button class="knapp" data-gå-steg="horisont">Hopp til horisont</button>
         </div>
 
         <div data-stegpanel="kart">
@@ -192,8 +226,8 @@
         <div id="kal-status" class="status"></div>
       </section>
 
-      <!-- 3 ØV -->
-      <section data-panel="øv">
+      <!-- 3 OPPSETT -->
+      <section data-panel="oppsett">
         <h2>Min plass</h2>
         <div class="rutenett r3" id="plassvalg"></div>
         <p class="info liten-info" id="plassinfo"></p>
@@ -214,6 +248,26 @@
         <h2>Våpen</h2>
         <div class="rutenett r2" id="våpenvalg"></div>
         <p class="info liten-info" id="våpeninfo"></p>
+
+        <h2>Skytter</h2>
+        <div class="rutenett r2" id="skyttermodus"></div>
+        <p class="info liten-info" id="skyttermodus-info"></p>
+
+        <h2>Fiender og scenario</h2>
+        <p class="info liten-info">Lag en eller flere grupper. Hver gruppe får en startlinje (tegnes i bildet eller i kartet
+          ovenfra), en type, et antall og en tid etter start. Tegn en rute i kartet ovenfra for hvor de skal bevege seg –
+          uten rute rykker de rett mot deg. Slik kan du la fienden angripe fra flere flanker til ulike tider.</p>
+        <div class="rad">
+          <button class="knapp" id="sc-ny">＋ Ny gruppe</button>
+          <button class="knapp" id="sc-kart">🗺 Kart ovenfra</button>
+        </div>
+        <ol class="sc-liste" id="sc-liste"></ol>
+        <button class="knapp primær stor" data-modus-gå="øv">Ferdig – start øving</button>
+      </section>
+
+      <!-- 4 ØV -->
+      <section data-panel="øv">
+        <h2>Våpen <span class="forklaring" id="øv-våpen"></span></h2>
         <div class="status" id="ammo"></div>
         <div id="ammopanel" class="ammopanel" hidden>
           <div class="etikett">Ammunisjon (lades neste gang)</div>
@@ -272,18 +326,14 @@
         <div class="rutenett r3" id="fare"></div>
         <button class="knapp" id="stans">Stans</button>
 
-        <h2>Fiende</h2>
-        <button class="knapp" id="fi-tegn">✏ Tegn startlinje i bildet</button>
-        <div class="etikett">Antall soldater</div>
-        <div class="rad tall">
-          <button class="knapp" id="fi-minus">−</button>
-          <output id="fi-antall">4</output>
-          <button class="knapp" id="fi-pluss">+</button>
-        </div>
+        <h2>Fiender</h2>
+        <p class="info liten-info" id="sc-øv-info"></p>
         <div class="rad">
-          <button class="knapp primær" id="fi-send">▶ Send fiender</button>
-          <button class="knapp" id="fi-fjern">Fjern</button>
+          <button class="knapp primær" id="sc-start">▶ Start scenario</button>
+          <button class="knapp" id="fi-fjern">⏹ Stopp og fjern</button>
         </div>
+        <div class="etikett">Send en gruppe nå</div>
+        <div class="rutenett r2" id="sc-hurtig"></div>
         <label class="avkrysning"><input type="checkbox" id="fi-forstørr"> Forstørr fiender (hjelp – ellers ekte størrelse)</label>
         <div id="fi-status" class="status" hidden></div>
 

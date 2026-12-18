@@ -6,6 +6,7 @@
 // Soldatene ses forfra (de vender mot oss), så posene er definert i et frontplan:
 // u = side (m) og v = høyde (m) relativt til fotpunktet.
 import { posVed } from "./ballistikk.js";
+import { Kjøretøy } from "./kjoretoy.js";
 
 const MIN_PX = 14;          // minste figurhøyde (px) i hjelpemodus («Forstørr fiender»)
 const UNDERTRYKK_M = 10;    // nedslag nærmere enn dette får løpende soldater til å kaste seg ned
@@ -50,11 +51,16 @@ const rand = (a, b) => a + Math.random() * (b - a);
 // ------------------------------------------------------------------ soldat
 // Tilstander: skjult -> reiser -> løper -> kaster -> ligger -> (kneler/skyter | reiser) ...
 //             truffet -> faller -> død
+// Typer: «infanteri» rykker fram i byks; «mg» (MG-lag) stopper tidligere og skyter mer og lenger; «skarpskytter»
+// blir liggende der han dukker opp og skyter enkeltskudd innimellom. Med rute følger soldaten ruta (forskjøvet
+// like mye som han sto fra midten av startlinja) og stopper ved siste punkt.
 class Soldat {
-  constructor(x, z, forsinkelse, nå) {
+  constructor(x, z, forsinkelse, nå, { type = "infanteri", rute = [] } = {}) {
     this.x = x; this.z = z;
+    this.type = type;
+    this.rute = rute; this.ri = 0;
     this.startAvstand = Math.hypot(x, z);
-    this.stopp = Math.max(40, this.startAvstand * 0.4); // går ikke nærmere enn dette
+    this.stopp = type === "skarpskytter" ? Infinity : type === "mg" ? Math.max(120, this.startAvstand * 0.7) : Math.max(40, this.startAvstand * 0.4); // går ikke nærmere enn dette
     this.fart = rand(3.0, 4.6);
     this.speil = Math.random() < 0.5 ? -1 : 1;
     this.frø = Math.random();
@@ -68,6 +74,19 @@ class Soldat {
   get levende() { return this.modus !== "faller" && this.modus !== "død"; }
   get synlig() { return this.modus !== "skjult"; }
   get avstand() { return Math.hypot(this.x, this.z); }
+  get beveger() { return this.modus === "løper" || this.modus === "reiser"; }
+
+  /** Neste punkt på ruta (hopper over punkter han er framme ved), eller null når ruta er gått. */
+  nesteRutepunkt() {
+    while (this.ri < this.rute.length && Math.hypot(this.rute[this.ri].x - this.x, this.rute[this.ri].z - this.z) < 4) this.ri++;
+    return this.ri < this.rute.length ? this.rute[this.ri] : null;
+  }
+  /** Framme: ruta er gått, eller (uten rute) nær nok oss. */
+  get framme() {
+    if (this.type === "skarpskytter") return true;
+    if (this.rute.length) return !this.nesteRutepunkt();
+    return this.avstand <= this.stopp + 1;
+  }
 
   /** Undertrykkingstrykket nå (synker eksponentielt). */
   trykk(nå) { return this.trykkVerdi * Math.pow(0.5, (nå - this.trykkT) / TRYKK_HALVERING_MS); }
@@ -80,14 +99,17 @@ class Soldat {
     this.varighet = varighet * 1000;
     this.overgang = overgang * 1000;
     if (m === "løper") {
-      // Neste byks: 8–20 m mot oss, med litt sidevariasjon
-      const L = rand(8, 20), d = this.avstand;
-      this.fart = rand(2.8, 5.2);          // tempoet varierer fra byks til byks
+      // Neste byks: 8–20 m mot neste punkt på ruta (eller mot oss), med litt sidevariasjon
+      const rp = this.rute.length ? this.nesteRutepunkt() : null;
+      const mål = rp ?? { x: 0, z: 0 };
+      const dx = mål.x - this.x, dz = mål.z - this.z, d = Math.hypot(dx, dz);
+      const L = Math.min(rand(8, 20) * (this.type === "mg" ? 0.8 : 1), rp ? d + 1 : this.avstand - this.stopp + 1);
+      this.fart = rand(2.8, 5.2) * (this.type === "mg" ? 0.8 : 1); // tempoet varierer fra byks til byks
       this.sving = rand(0.08, 0.22) * (Math.random() < 0.5 ? -1 : 1); // svinger litt underveis
-      const vinkel = Math.atan2(-this.x, -this.z) + rand(-0.25, 0.25);
-      this.byksMål = { x: this.x + Math.sin(vinkel) * Math.min(L, d - this.stopp + 1), z: this.z + Math.cos(vinkel) * Math.min(L, d - this.stopp + 1) };
+      const vinkel = Math.atan2(dx, dz) + rand(-0.25, 0.25);
+      this.byksMål = { x: this.x + Math.sin(vinkel) * Math.max(1, L), z: this.z + Math.cos(vinkel) * Math.max(1, L) };
     }
-    if (m === "skyter") this.nesteSkudd = nå + rand(300, 900);
+    if (m === "skyter") { this.nesteSkudd = nå + rand(300, 900); this.byge = 0; }
   }
 
   målPose() {
@@ -111,11 +133,13 @@ class Soldat {
     const ferdig = nå - this.t0 >= this.varighet;
     switch (this.modus) {
       case "skjult": if (ferdig) this.settModus("reiser", nå, 0.9, 0.9); break;
-      case "reiser": if (ferdig) this.settModus("løper", nå, Infinity, 0.25); break;
+      case "reiser":
+        if (ferdig) { if (this.type === "skarpskytter") this.settModus("kaster", nå, 0.5, 0.5); else this.settModus("løper", nå, Infinity, 0.25); }
+        break;
       case "løper": {
         const dx = this.byksMål.x - this.x, dz = this.byksMål.z - this.z, l = Math.hypot(dx, dz);
         const steg = this.fart * dt;
-        if (l <= steg || this.avstand <= this.stopp) this.settModus("kaster", nå, 0.45, 0.45);
+        if (l <= steg || (!this.rute.length && this.avstand <= this.stopp)) this.settModus("kaster", nå, 0.45, 0.45);
         else {
           // Løper ikke snorrett: retningen pendler litt rundt målet for byksen
           const a = Math.atan2(dx, dz) + this.sving * Math.sin(this.φ * 0.35);
@@ -126,16 +150,18 @@ class Soldat {
       case "kaster": if (ferdig) { this.dukker = this.trykk(nå) >= TRYKK_HOLDT_NEDE; this.settModus("ligger", nå, rand(2, 5), 0.1); } break;
       case "ligger":
         if (ferdig) {
-          const framme = this.avstand <= this.stopp + 1;
+          const framme = this.framme;
           const r = Math.random(), tr = this.trykk(nå);
           const dukket = this.dukker;
+          const mg = this.type === "mg", skarp = this.type === "skarpskytter";
           this.dukker = tr >= TRYKK_HOLDT_NEDE;
           if (this.dukker) this.settModus("ligger", nå, rand(2, 4), dukket ? 0.1 : 0.5);          // holdt nede
           else if (tr >= TRYKK_SKYTER_IKKE) this.settModus("ligger", nå, rand(1.5, 3), dukket ? 0.6 : 0.1); // våger seg ikke opp ennå
           else if (framme) {
-            if (r < 0.6) { this.liggendeSkyting = r < 0.4; this.settModus("skyter", nå, rand(2.5, 6), 0.4); }
-            else this.settModus("ligger", nå, rand(2, 5), 0.1);
-          } else if (r < 0.35) { this.liggendeSkyting = false; this.settModus("skyter", nå, rand(2, 5), 0.45); }
+            const p = mg ? 0.85 : skarp ? 0.45 : 0.6;
+            if (r < p) { this.liggendeSkyting = mg || skarp || r < 0.4; this.settModus("skyter", nå, mg ? rand(4, 9) : skarp ? rand(3, 6) : rand(2.5, 6), 0.4); }
+            else this.settModus("ligger", nå, skarp ? rand(4, 9) : rand(2, 5), 0.1);
+          } else if (r < (mg ? 0.2 : 0.35)) { this.liggendeSkyting = mg; this.settModus("skyter", nå, rand(2, 5), 0.45); }
           else this.settModus("reiser", nå, 0.5, 0.5);
         }
         break;
@@ -143,7 +169,11 @@ class Soldat {
         if (nå >= this.nesteSkudd && nå - this.t0 > this.overgang) {
           this.blinkTil = nå + 70;
           lyd?.fjernskudd?.(this.avstand);
-          this.nesteSkudd = nå + rand(350, 1400);
+          if (this.type === "mg") { // byger på 5–10 skudd
+            this.byge = (this.byge ?? 0) + 1;
+            if (this.byge >= 5 + Math.floor(this.frø * 6)) { this.byge = 0; this.nesteSkudd = nå + rand(800, 2000); }
+            else this.nesteSkudd = nå + rand(70, 95);
+          } else this.nesteSkudd = nå + (this.type === "skarpskytter" ? rand(2500, 6000) : rand(350, 1400));
         }
         if (ferdig) this.settModus("ligger", nå, rand(1.5, 4), 0.4);
         break;
@@ -188,11 +218,16 @@ export class Fiender {
     this.forstørr = false;    // hjelpemodus: minst MIN_PX høye figurer
     this.påTreff = påTreff ?? (() => {});
     this.soldater = [];
+    this.kjøretøy = [];
+    this.kjøretøytreff = null; // (kjøretøy, ute) – settes av ui
     this.forrigeNå = null;
   }
 
-  /** Send `antall` soldater ut fra linja a–b ({x, z} i meter). */
-  send(a, b, antall) {
+  /**
+   * Send `antall` soldater ut fra linja a–b ({x, z} i meter). type: infanteri | mg | skarpskytter.
+   * rute: punkter de følger (hver soldat forskjøvet like mye som han står fra midten av linja).
+   */
+  send(a, b, antall, { type = "infanteri", rute = [], forsinkelse = 0.2 } = {}) {
     const nå = performance.now();
     let lx = b.x - a.x, lz = b.z - a.z;
     if (Math.hypot(lx, lz) < 2) { // bare et punkt: spre dem 10 m på tvers av skuddretningen
@@ -201,41 +236,82 @@ export class Fiender {
       lx = 10 * b.z / d; lz = -10 * b.x / d;
     }
     const rekkefølge = [...Array(antall).keys()].sort(() => Math.random() - 0.5);
+    const mx = a.x + lx / 2, mz = a.z + lz / 2;
     for (let i = 0; i < antall; i++) {
       const t = antall === 1 ? 0.5 : i / (antall - 1);
       const x = a.x + lx * t + rand(-0.8, 0.8), z = a.z + lz * t + rand(-0.8, 0.8);
-      this.soldater.push(new Soldat(x, Math.max(10, z), 0.2 + rekkefølge[i] * rand(0.25, 0.6), nå));
+      const ox = (x - mx) * 0.6, oz = (z - mz) * 0.6;
+      const r = rute.map((q) => ({ x: q.x + ox + rand(-1.5, 1.5), z: q.z + oz + rand(-1.5, 1.5) }));
+      this.soldater.push(new Soldat(x, Math.max(10, z), forsinkelse + rekkefølge[i] * rand(0.25, 0.6), nå, { type, rute: r }));
     }
   }
 
-  fjern() { this.soldater = []; }
+  /** Send kjøretøy fra linja a–b (i kolonne langs ruta). type: lett | pansret. */
+  sendKjøretøy(a, b, antall, { type = "lett", rute = [], avsitting = 0 } = {}) {
+    const nå = performance.now();
+    for (let i = 0; i < antall; i++) {
+      const t = antall === 1 ? 0.5 : i / (antall - 1);
+      const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
+      this.kjøretøy.push(new Kjøretøy({ x, z: Math.max(20, z), type, rute: rute.map((q) => ({ x: q.x + (x - (a.x + b.x) / 2) * 0.3, z: q.z })), forsinkelse: 0.5 + i * rand(2, 4), nå, avsitting, grunn: this.grunn }));
+    }
+  }
+
+  fjern() { this.soldater = []; this.kjøretøy = []; }
 
   get antallLevende() { return this.soldater.filter((s) => s.levende).length; }
   get antallTruffet() { return this.soldater.filter((s) => !s.levende).length; }
+  get antallKjøretøy() { return this.kjøretøy.filter((k) => k.synlig).length; }
+  get antallKjøretøyUte() { return this.kjøretøy.filter((k) => !k.levende).length; }
   antallHoldtNede(nå = performance.now()) { return this.soldater.filter((s) => s.holdtNede(nå)).length; }
+  /** Alt skytteren kan skyte på: levende, synlige soldater og kjøretøy. */
+  alleMål() { return [...this.soldater, ...this.kjøretøy].filter((s) => s.levende && s.synlig); }
 
   /** Oppdater animasjon og treff mot våpenets skudd. Returnerer true hvis noe må tegnes på nytt. */
   oppdater(nå, skudd = []) {
     const forrige = this.forrigeNå ?? nå;
     this.forrigeNå = nå;
-    if (!this.soldater.length) return false;
+    if (!this.soldater.length && !this.kjøretøy.length) return false;
     const dt = Math.min(0.1, (nå - forrige) / 1000);
 
     for (const s of this.soldater) s.oppdater(nå, dt, this.lyd);
+    for (const k of this.kjøretøy) {
+      const h = k.oppdater(nå, dt, this.lyd);
+      if (h?.avsitt) this.sittAv(k, h.avsitt);
+    }
     if (nå > forrige) this.sjekkSkudd(forrige, nå, skudd);
-    return this.soldater.some((s) => s.modus !== "død") || this.soldater.some((s) => nå - s.t0 < 100);
+    return this.soldater.some((s) => s.modus !== "død") || this.soldater.some((s) => nå - s.t0 < 100) || this.kjøretøy.some((k) => k.synlig);
+  }
+
+  /** Soldater sitter av bak kjøretøyet og rykker fram derfra. */
+  sittAv(k, n) {
+    const [ax, , az] = k.verden(-k.T.L / 2 - 2, 0, -3), [bx, , bz] = k.verden(-k.T.L / 2 - 2, 0, 3);
+    this.send({ x: ax, z: az }, { x: bx, z: bz }, n, { forsinkelse: 0.4 });
   }
 
   sjekkSkudd(t0, t1, skudd) {
     const mål = this.soldater.filter((s) => s.levende && s.synlig);
-    if (!mål.length) return;
+    const kjt = this.kjøretøy.filter((k) => k.levende && k.synlig);
+    if (!mål.length && !kjt.length) return;
     for (const sk of skudd) {
+      if (sk.stoppet) continue;
       const treffT = sk.bane.treff?.t ?? Infinity;
       let τ0 = (t0 - sk.tStart) / 1000;
       const τ1 = Math.min((t1 - sk.tStart) / 1000, treffT);
       if (τ1 <= 0 || τ0 >= treffT) continue;
       τ0 = Math.max(0, τ0);
       const p0 = posVed(sk.bane.punkter, τ0), p1 = posVed(sk.bane.punkter, τ1);
+      // Kjøretøy: kula stopper i det (gnister i panser) – MG-ild setter lette kjøretøy ut av spill etter hvert
+      let stoppet = false;
+      for (const k of kjt) {
+        if (!k.levende || sk.virkning) continue;
+        const f = k.kryss(p0, p1);
+        if (f == null) continue;
+        const pt = { x: p0.x + (p1.x - p0.x) * f, y: p0.y + (p1.y - p0.y) * f, z: p0.z + (p1.z - p0.z) * f };
+        sk.stoppet = { t: τ0 + (τ1 - τ0) * f, ...pt };
+        if (k.truffet(t1, pt)) this.kjøretøyUte(k, t1);
+        stoppet = true; break;
+      }
+      if (stoppet) continue;
       for (const s of mål) {
         if (!s.levende) continue;
         // Kulen passerer soldatens avstand i dette tidssteget?
@@ -250,6 +326,13 @@ export class Fiender {
       if (sk.bane.treff && τ1 >= treffT && (t0 - sk.tStart) / 1000 < treffT) {
         const t = sk.bane.treff;
         if (sk.virkning) {
+          // Granat mot kjøretøy: treff innenfor kassen (+1 m)
+          for (const k of kjt) {
+            if (!k.levende) continue;
+            const f = k.kryss({ x: t.x - sk.bane.treff.vel.x * 0.02, y: t.y + 0.5, z: t.z - sk.bane.treff.vel.z * 0.02 }, { x: t.x + sk.bane.treff.vel.x * 0.01, y: t.y + 0.5, z: t.z + sk.bane.treff.vel.z * 0.01 });
+            const nær = Math.hypot(t.x - k.x, t.z - k.z) < Math.max(k.T.L, k.T.B) / 2 + 1;
+            if ((f != null || nær) && k.truffet(t1, { x: t.x, y: t.y + 1, z: t.z }, { granat: sk.ammo })) this.kjøretøyUte(k, t1);
+          }
           // Granat: soldater innen dødelig radius faller (liggende er vanskeligere å ramme), flere holdes nede
           for (const s of mål) {
             if (!s.levende) continue;
@@ -274,6 +357,22 @@ export class Fiender {
     this.påTreff(s, this.antallLevende);
   }
 
+  /** Et kjøretøy er satt ut av spill: mannskapet (eller de som skulle sitte av) kommer seg ut. */
+  kjøretøyUte(k, nå) {
+    if (k.avsitting) { this.sittAv(k, Math.min(k.avsitting, 3)); k.avsitting = 0; }
+    this.påTreff(k, this.antallLevende);
+  }
+
+  /** Farger for et kjøretøy: luftperspektiv mot disen, og støvfargen fra bakken. */
+  kjøretøyFarger(k, dis) {
+    const luft = 1 - Math.exp(-k.avstand / 2200);
+    const bakke = this.underlag?.(k.x, k.z) ?? { r: 120, g: 110, b: 80 };
+    return {
+      farge: (c) => `rgb(${c.map((x, i) => Math.round(x + ([dis.r, dis.g, dis.b][i] - x) * luft)).join(",")})`,
+      støv: `${Math.round(bakke.r * 0.9 + 30)},${Math.round(bakke.g * 0.85 + 25)},${Math.round(bakke.b * 0.8 + 20)}`,
+    };
+  }
+
   // ------------------------------------------------------------------ tegning
   // v = {g, p, tilSkjerm, s, nå}
   //
@@ -281,13 +380,15 @@ export class Fiender {
   // ser ham på bevegelse, silhuett og kontrast), med uniform som tar farge av terrenget, luftperspektiv
   // (blekere og blåligere langt unna), skygge på bakken og gress som skjuler føtter og liggende kropp.
   // «forstørr» (hjelpemodus) gir minst MIN_PX høye figurer, som før.
-  tegn(v) {
+  // filter(x, z) -> true for det som skal tegnes nå (tegnes i lag etter dybde, så dekning i bildet skjuler det bak)
+  tegn(v, filter = null) {
     const { g, p, tilSkjerm, s: skala, nå } = v;
-    const synlige = this.soldater.filter((s) => s.synlig).sort((a, b) => b.z - a.z);
+    const synlige = [...this.soldater, ...this.kjøretøy].filter((s) => s.synlig && (!filter || filter(s.x, s.z))).sort((a, b) => b.avstand - a.avstand);
     const dis = this.dis?.() ?? { r: 200, g: 208, b: 212 };
     g.save();
     g.lineCap = "round"; g.lineJoin = "round";
     for (const s of synlige) {
+      if (s.kjøretøy) { g.save(); s.tegn(v, this.kjøretøyFarger(s, dis)); g.restore(); continue; }
       const q = p.punkt(s.x, p.grunnY(s.x, s.z), s.z);
       if (!q) continue;
       const fot = tilSkjerm(q.x, q.y);

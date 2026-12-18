@@ -141,6 +141,10 @@
     "klar": ["Klar!", "MG klar!"],
     "så_i_lendet": ["Følger.", "Ser."],
     "grunnpunkt": ["Sett grunnpunkt.", "Sett."],
-    "grunnpunkt_ikke_sett": ["Ser ikke grunnpunktet!"]
+    "grunnpunkt_ikke_sett": ["Ser ikke grunnpunktet!"],
+    "_aktiv_merknad": "Aktiv skytter: skytteren melder mål han ser selv, og leter etter flere når nr. 2 melder «Mål bekjempet». {kl} = klokke, {avst} = avstand (m), {hva} = måltype, {side} = hvor det nye målet er i forhold til det forrige.",
+    "aktiv_mål": ["Mål! Klokka {kl}, {avst} meter, {hva}!", "Fiende klokka {kl}, {avst} meter – skyter!", "Jeg ser {hva}, klokka {kl}, {avst} meter!"],
+    "aktiv_nytt": ["Ser en til – {side}!", "Nytt mål, {side}!", "Der er en til, {side}!"],
+    "aktiv_ingen": ["Ser du noen?", "Jeg ser ikke flere – gjør du?", "Ingen flere her. Ser du noe?"]
   }
 }

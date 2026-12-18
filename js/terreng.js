@@ -32,6 +32,31 @@ export class Perspektiv {
     this.kamH = null;         // kjent kamerahøyde over bakken (m); null = utledes fra referansepunktet
     this.kamHAuto = true;     // true: kamH er ikke valgt av brukeren, men regnes ut fra grunnpunktene
     this.dem = null;          // Terrengmodell (terrengdata.js): høyde over kamerastedets bakke, hindringer
+    // Dekning tegnet i bildet (hus, vegg, busker): [{id, navn, materiale, poly: [[x, y], …] i bildepiksler,
+    // dybde(x) -> avstand (m; hullkamera: framover, panorama: langs bakken) til flaten i bildekolonnen x}]
+    this.dekninger = [];
+  }
+
+  /** Den nærmeste dekningen som dekker bildepunktet (x, y), eller null. */
+  dekningVed(x, y) {
+    let best = null, bestD = Infinity;
+    for (const d of this.dekninger) {
+      if (!punktIPoly(x, y, d.poly)) continue;
+      const D = d.dybde(x);
+      if (D < bestD) { best = d; bestD = D; }
+    }
+    return best;
+  }
+
+  /** Punktet på synsstrålen gjennom (x, y) som ligger i dybden D (m), som et tilBakke-svar. */
+  punktPåDybde(x, y, D, d = null) {
+    const h = this.kamerahøyde;
+    if (!this.panorama) {
+      const side = (x - this.xC) / this.f * D;
+      return { avstand: D, sideavvik: side, r: Math.hypot(D, side), y: h - (y - this.horisontY) / this.f * D, på: "dekning", dekning: d, utenfor: false };
+    }
+    const θ = this.asimut(x), e = this.elevasjon(y);
+    return { avstand: D * Math.cos(θ), sideavvik: D * Math.sin(θ), r: D, y: h + Math.tan(e) * D, på: "dekning", dekning: d, utenfor: false };
   }
 
   get panorama() { return this.type !== "pinhole"; }
@@ -90,12 +115,21 @@ export class Perspektiv {
    * Bildepunkt -> {avstand (z, framover), sideavvik (x), r (langs bakken)} i meter, eller null over
    * horisonten. I panorama gis bare punkter foran (|retning| < 87°) – spillet foregår i sektoren foran.
    */
-  tilBakke(x, y, { bak = false } = {}) {
+  tilBakke(x, y, { bak = false, utenDekning = false } = {}) {
     if (!this.kalibrert) return null;
-    if (this.dem) {
-      const r = this.tilBakkeTerreng(x, y, bak);
-      if (r !== undefined) return r;
+    let r = this.dem ? this.tilBakkeTerreng(x, y, bak) : this.tilBakkeFlat(x, y, bak);
+    // Dekning (hus, vegg, busker tegnet i bildet) som ligger nærmere enn bakken bak: siktelinjen stopper der
+    if (!utenDekning && this.dekninger.length) {
+      const d = this.dekningVed(x, y);
+      if (d) {
+        const D = d.dybde(x), rr = r ? (this.panorama ? r.r : r.avstand) : Infinity;
+        if (D > 0.5 && D < rr) r = this.punktPåDybde(x, y, D, d);
+      }
     }
+    return r;
+  }
+
+  tilBakkeFlat(x, y, bak) {
     const r0 = this.avstandForY(y);
     if (r0 == null) return null;
     if (!this.panorama) return { avstand: r0, sideavvik: (x - this.xC) * r0 / this.f, r: Math.hypot(r0, (x - this.xC) * r0 / this.f) };
@@ -105,10 +139,12 @@ export class Perspektiv {
   }
 
   /**
-   * Som tilBakke, men mot terrengmodellen: følg synsstrålen til den treffer bakken (høyden fra this.dem, med
-   * jordkrumning). Utenfor modellen fortsetter terrenget med høyden langs kanten, så en stråle som går nedover
-   * alltid treffer – da merkes svaret med utenfor: true (avstanden er et grovt anslag). Aldri flat mark her:
-   * ser man ned i en dal, ville flat mark gi alt for korte avstander.
+   * Som tilBakke, men mot terrengmodellen: følg synsstrålen til den treffer bakken eller et hus/skog (høyden fra
+   * this.dem, med jordkrumning). Treffer den en vegg eller skogkant, stopper den der – det er dit kulene går.
+   * Svaret har da på: "bygg"|"skog" og y = høyden av treffpunktet. Utenfor modellen fortsetter terrenget med
+   * høyden langs kanten, så en stråle som går nedover alltid treffer – da merkes svaret med utenfor: true
+   * (avstanden er et grovt anslag). Aldri flat mark her: ser man ned i en dal, ville flat mark gi alt for korte
+   * avstander.
    */
   tilBakkeTerreng(x, y, bak) {
     const [dx, dy, dz] = this.stråle(x, y), h = this.kamerahøyde, hd = Math.hypot(dx, dz);
@@ -118,20 +154,30 @@ export class Perspektiv {
     const sx = dx / hd, sz = dz / hd, helning = dy / hd, R = this.dem.radius;
     const maks = helning < 0 ? Math.max(20000, R * 6) : R;
     const krum = (1 - 0.13) / (2 * 6371000); // jordkrumning minus lysbrytning
-    const over = (s) => h + helning * s + krum * s * s - this.dem.høyde(sx * s, sz * s);
-    const svar = (t) => ({ avstand: sz * t, sideavvik: sx * t, r: t, utenfor: t > R });
+    const dem = this.dem, medH = dem.hindringer?.length > 0, RH = 1600; // hus og skog finnes innenfor ca. 1,5 km
+    const høydeStråle = (s) => h + helning * s + krum * s * s;
+    const over = (s) => høydeStråle(s) - (medH && s < RH ? dem.overflate(sx * s, sz * s) : dem.høyde(sx * s, sz * s));
+    const svar = (t) => {
+      const x = sx * t, z = sz * t, y = høydeStråle(t), g = dem.høyde(x, z);
+      const q = medH && t < RH && y - g > 0.3 ? dem.hindringVed(x, z) : null;
+      return { avstand: z, sideavvik: x, r: t, utenfor: t > R, y: q ? y : g, på: q?.t ?? null };
+    };
     let s = 0.5, forrige = 0, steg = 0.5;
     if (over(s) <= 0) return svar(s);
     while (s < maks) {
-      forrige = s; s += steg; steg = Math.min(s < R ? 15 : 100, steg * 1.04);
+      // Små steg der det kan stå hus (et hus er sjelden mer enn 6–8 m dypt), større lenger ut
+      forrige = s; s += steg; steg = Math.min(medH && s < RH ? 3 : s < R ? 15 : 100, steg * 1.04);
       if (over(s) <= 0) {
         let lo = forrige, hi = s;
         for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; (over(m) > 0 ? (lo = m) : (hi = m)); }
-        return svar((lo + hi) / 2);
+        return svar(hi); // hi: første punkt på/i flaten (så et hus regnes som truffet)
       }
     }
     return null;
   }
+
+  /** Avstanden som dekningen måles i: framover (hullkamera) eller langs bakken (panorama). */
+  dybde(x, z) { return this.panorama ? Math.hypot(x, z) : z; }
 
   /** Høyden (m) av bakken i punktet (x, z) over kamerastedets bakke. 0 uten terrengmodell. */
   grunnY(x, z) { return this.dem ? this.dem.høyde(x, z) : 0; }
@@ -213,6 +259,15 @@ export class Perspektiv {
     } catch {}
     return false;
   }
+}
+
+export function punktIPoly(x, y, p) {
+  let inne = false;
+  for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+    const [xi, yi] = p[i], [xj, yj] = p[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inne = !inne;
+  }
+  return inne;
 }
 
 const TYPENØKKEL = "mgoy.bildetype";

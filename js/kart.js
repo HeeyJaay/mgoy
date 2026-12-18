@@ -132,13 +132,25 @@ export class KartVisning {
 
   /**
    * Tegn alt på nytt. punkter = [{id, navn, lat, lon, fraKart, valgt, avstand}], synsfelt = grader
-   * (360 = hele runden).
+   * (360 = hele runden). former = [{navn, punkter: [[lat, lon]], lukket, farge, aktiv}] – linjer og bygg
+   * fra Kalibrer ③ (hjørnene nummereres).
    */
-  tegn(oppsett, punkter, synsfelt) {
+  tegn(oppsett, punkter, synsfelt, former = []) {
     const L = window.L;
     if (!this.kart || !L) return;
-    this.sisteTegn = [oppsett, punkter, synsfelt];
+    this.sisteTegn = [oppsett, punkter, synsfelt, former];
     this.lag.clearLayers();
+    for (const f of former) {
+      if (!f.punkter.length) continue;
+      const stil = { color: f.farge, weight: f.aktiv ? 4 : 3, opacity: 0.9, fillOpacity: 0.25, interactive: false, dashArray: f.aktiv ? "6 4" : null };
+      if (f.lukket && f.punkter.length >= 3) L.polygon(f.punkter, stil).addTo(this.lag);
+      else if (f.punkter.length >= 2) L.polyline(f.punkter, stil).addTo(this.lag);
+      f.punkter.forEach((q, i) => {
+        L.marker(q, { interactive: false, icon: L.divIcon({ className: "kart-hjørne", html: f.lukket ? String(i + 1) : "", iconSize: [16, 16], iconAnchor: [8, 8] }) })
+          .addTo(this.lag).getElement()?.style.setProperty("--farge", f.farge);
+      });
+      L.marker(f.punkter[0], { interactive: false, icon: L.divIcon({ className: "kart-ring", html: esc(f.navn), iconSize: [120, 16], iconAnchor: [-10, 20] }) }).addTo(this.lag);
+    }
     if (oppsett.harSted) {
       const sted = [oppsett.lat, oppsett.lon];
       for (const r of [100, 200, 300, 500, 1000]) {
