@@ -135,14 +135,14 @@ export class KartVisning {
    * (360 = hele runden). former = [{navn, punkter: [[lat, lon]], lukket, farge, aktiv}] – linjer og bygg
    * fra Kalibrer ③ (hjørnene nummereres).
    */
-  tegn(oppsett, punkter, synsfelt, former = []) {
+  tegn(oppsett, punkter, synsfelt, former = [], { låst = false } = {}) {
     const L = window.L;
     if (!this.kart || !L) return;
-    this.sisteTegn = [oppsett, punkter, synsfelt, former];
+    this.sisteTegn = [oppsett, punkter, synsfelt, former, { låst }];
     this.lag.clearLayers();
     for (const f of former) {
       if (!f.punkter.length) continue;
-      const stil = { color: f.farge, weight: f.aktiv ? 4 : 3, opacity: 0.9, fillOpacity: 0.25, interactive: false, dashArray: f.aktiv ? "6 4" : null };
+      const stil = { color: f.farge, weight: f.aktiv ? 5 : f.stiplet ? 3 : 4, opacity: 0.95, fillOpacity: 0.25, interactive: false, dashArray: f.stiplet ? "8 6" : f.aktiv && f.lukket ? "6 4" : null };
       if (f.lukket && f.punkter.length >= 3) L.polygon(f.punkter, stil).addTo(this.lag);
       else if (f.punkter.length >= 2) L.polyline(f.punkter, stil).addTo(this.lag);
       f.punkter.forEach((q, i) => {
@@ -169,7 +169,7 @@ export class KartVisning {
         L.polyline([sted, oppsett.iRetning(oppsett.retning, R)], { color: "#c8a000", weight: 3, dashArray: "8 6", interactive: false }).addTo(this.lag);
         // Pila kan dras for å endre retningen
         const pil = L.marker(oppsett.iRetning(oppsett.retning, this.pilAvstand()), {
-          draggable: true, icon: L.divIcon({ className: "kart-pil", html: "12", iconSize: [34, 34], iconAnchor: [17, 17] }),
+          draggable: !låst, interactive: !låst, icon: L.divIcon({ className: "kart-pil", html: "12", iconSize: [34, 34], iconAnchor: [17, 17] }),
           title: "Dra for å endre retningen til klokka 12",
         }).addTo(this.lag);
         pil.on("drag", (e) => {
@@ -182,14 +182,14 @@ export class KartVisning {
         });
       }
       const kamera = L.marker(sted, {
-        draggable: true, title: "Kamerastedet – dra for å flytte",
+        draggable: !låst, interactive: !låst, title: låst ? "Egen stilling" : "Kamerastedet – dra for å flytte",
         icon: L.divIcon({ className: "kart-kamera", html: "📷", iconSize: [34, 34], iconAnchor: [17, 17] }),
       }).addTo(this.lag);
       kamera.on("dragend", (e) => { const { lat, lng } = e.target.getLatLng(); this.h.flyttSted?.(lat, lng); });
     }
     for (const q of punkter) {
       const m = L.marker([q.lat, q.lon], {
-        draggable: true,
+        draggable: !låst,
         icon: L.divIcon({
           className: `kart-gp${q.fraKart ? "" : " beregnet"}${q.valgt ? " valgt" : ""}`,
           html: `<span class="prikk"></span><span class="navn">${esc(q.navn)}${q.avstand != null ? ` <small>${Math.round(q.avstand / 10) * 10} m</small>` : ""}</span>`,

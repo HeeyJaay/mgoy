@@ -3,8 +3,9 @@
 //  linje   – noe langt og tydelig (trelinje, vei, gjerde, åkerkant): tegnes som en strek i bildet og som en strek
 //            i kartet. Punktene trenger ikke svare til hverandre; tilpasningen (tilpasning.js) legger kartstreken
 //            oppå bildestreken.
-//  bygg    – hjørnene trykkes i kartet; i bildet trykkes foten (der veggen møter bakken) og toppen av veggen ved
-//            hvert hjørne. Foten gir kalibreringen faste punkter, toppen gir veggens høyde. Bygget blir da et
+//  bygg    – hjørnene trykkes i kartet; i bildet trykkes først foten (der veggen møter bakken) ved hvert hjørne, så
+//            toppen av veggen ved de samme hjørnene, og til slutt (valgfritt) takets omriss om det er skråtak.
+//            Foten gir kalibreringen faste punkter, toppen gir veggens høyde. Bygget blir da et
 //            hinder for siktelinjer og kuler (også når det mangler i OpenStreetMap), og flaten mellom fot og topp
 //            blir en dekning i bildet.
 //  dekning – omrisset av noe i bildet som skjuler det som er bak (hus, vegg, busker), med materiale. Fiender,
@@ -27,16 +28,17 @@ export class Kjennetegn {
     let d = null;
     try { d = JSON.parse(localStorage.getItem(`${NØKKEL}.${bildeId}`)); } catch {}
     this.linjer = d?.linjer ?? []; this.bygg = d?.bygg ?? []; this.dekninger = d?.dekninger ?? [];
+    this.utelatt = d?.utelatt ?? []; // punkter som ikke skal brukes i tilpasningen
     this.versjon++;
   }
   lagre() {
     this.versjon++;
-    try { localStorage.setItem(`${NØKKEL}.${this.bildeId}`, JSON.stringify({ linjer: this.linjer, bygg: this.bygg, dekninger: this.dekninger })); } catch {}
+    try { localStorage.setItem(`${NØKKEL}.${this.bildeId}`, JSON.stringify({ linjer: this.linjer, bygg: this.bygg, dekninger: this.dekninger, utelatt: this.utelatt })); } catch {}
   }
 
   nyLinje(navn) { const l = { id: nyId(), navn, bilde: [], kart: [] }; this.linjer.push(l); this.lagre(); return l; }
   nyttBygg(navn, materiale = "tre") {
-    const b = { id: nyId(), navn, kart: [], fot: [], topp: [], høyde: null, materiale, dekker: true };
+    const b = { id: nyId(), navn, kart: [], fot: [], topp: [], tak: [], høyde: null, materiale, dekker: true };
     this.bygg.push(b); this.lagre(); return b;
   }
   nyDekning(navn, materiale = "tre") { const d = { id: nyId(), navn, materiale, poly: [], avstand: null }; this.dekninger.push(d); this.lagre(); return d; }
@@ -71,6 +73,18 @@ export function lokalFra(oppsett) {
 /** Veggens høyde (m) ut fra fot og topp i bildet på avstand D (dybde). */
 function veggHøyde(p, fot, topp, D) {
   return D * (Math.tan(p.elevasjon(topp[1])) - Math.tan(p.elevasjon(fot[1])));
+}
+
+/** Takets høyde over takfoten (m), målt fra det høyeste punktet i takomrisset (0 = flatt tak). */
+export function takHøyde(kj, b, p, lokal, vegg) {
+  if (!b.tak?.length || !lokal || !p?.kalibrert) return 0;
+  const m = kj.merkedeHjørner(b, p).filter((q) => q.fot);
+  if (!m.length) return 0;
+  const D = m.reduce((s, q) => { const [lat, lon] = b.kart[q.i], l = lokal(lat, lon); return s + p.dybde(l.x, l.z); }, 0) / m.length;
+  const fotY = m.reduce((s, q) => s + q.fot[1], 0) / m.length;
+  const øverst = Math.min(...b.tak.map((q) => q[1] * p.høyde));
+  const h = D * (Math.tan(p.elevasjon(øverst)) - Math.tan(p.elevasjon(fotY)));
+  return Math.max(0, Math.min(25, h - vegg));
 }
 
 /**
@@ -118,7 +132,8 @@ export function byggSomHindringer(kj, p, oppsett, dem) {
     if (!fl) continue;
     // lokale meter -> lat/lon -> ENU rundt terrengmodellens sentrum
     const pk = fl.map((q) => { const g = oppsett.fraLokal(q.x, q.z); return [(g.lon - dem.lon) * M_PER_GRAD * cosL, (g.lat - dem.lat) * M_PER_GRAD]; });
-    ut.push({ t: "bygg", h: byggHøyde(kj, b, p, lokal).h, p: pk, materiale: b.materiale, navn: b.navn, id: b.id });
+    const h = byggHøyde(kj, b, p, lokal).h;
+    ut.push({ t: "bygg", h: h + 0.5 * takHøyde(kj, b, p, lokal, h), p: pk, materiale: b.materiale, navn: b.navn, id: b.id });
   }
   return ut;
 }
@@ -157,7 +172,9 @@ export function dekningerFor(kj, p, oppsett) {
     if (b.dekker === false) continue;
     const m = kj.merkedeHjørner(b, p).filter((q) => q.fot && q.topp);
     if (m.length < 2) continue;
-    const poly = [...m.map((q) => q.fot), ...m.slice().reverse().map((q) => q.topp)];
+    // Nederst: føttene fra venstre mot høyre. Øverst: veggtoppene og takomrisset fra høyre mot venstre.
+    const tak = (b.tak ?? []).map(([u, v]) => [u * p.bredde, v * p.høyde]);
+    const poly = [...m.map((q) => q.fot).sort((a, c) => a[0] - c[0]), ...[...m.map((q) => q.topp), ...tak].sort((a, c) => c[0] - a[0])];
     let dybde = null;
     if (lokal) dybde = dybdeFn(m.map((q) => { const [lat, lon] = b.kart[q.i], l = lokal(lat, lon); return [q.fot[0], p.dybde(l.x, l.z)]; }));
     if (!dybde) dybde = dybdeFn(m.map((q) => { const r = p.tilBakke(q.fot[0], q.fot[1] - 1, { utenDekning: true }); return r ? [q.fot[0], p.panorama ? r.r : r.avstand] : null; }));

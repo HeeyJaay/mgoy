@@ -100,6 +100,13 @@
           <label class="avkrysning" id="tp-fov-valg"><input type="checkbox" id="tp-fov"> Juster kameraets synsfelt</label>
           <button class="knapp primær" id="beregn-horisont">🧮 Tilpass til kartet</button>
           <p class="info liten-info" id="tp-status"></p>
+          <details id="tp-detaljer-seksjon" class="tp-detaljer" hidden>
+            <summary>Avvik per punkt (ta bort punkter som er feil)</summary>
+            <p class="info liten-info">Strekene i bildet går fra der punktet er merket til der kartet sier det er:
+              <b style="color:#2a2">grønn</b> under 10 px, <b style="color:#b80">gul</b> under 30 px, <b style="color:#c22">rød</b> mer.
+              Fjern haken for punkter som er merket feil, og trykk «Tilpass til kartet» igjen.</p>
+            <ol class="gp-liste" id="tp-detaljer"></ol>
+          </details>
           <div class="rad">
             <button class="knapp" id="horisont-opp">▲ Opp</button>
             <button class="knapp" id="horisont-ned">▼ Ned</button>
@@ -254,12 +261,12 @@
         <p class="info liten-info" id="skyttermodus-info"></p>
 
         <h2>Fiender og scenario</h2>
-        <p class="info liten-info">Lag en eller flere grupper. Hver gruppe får en startlinje (tegnes i bildet eller i kartet
-          ovenfra), en type, et antall og en tid etter start. Tegn en rute i kartet ovenfra for hvor de skal bevege seg –
+        <p class="info liten-info">Lag en eller flere grupper. Hver gruppe får en startlinje (dras i bildet, eller to trykk i
+          kartet), en type, et antall og en tid etter start. Trykk en rute punkt for punkt for hvor de skal bevege seg –
           uten rute rykker de rett mot deg. Slik kan du la fienden angripe fra flere flanker til ulike tider.</p>
         <div class="rad">
           <button class="knapp" id="sc-ny">＋ Ny gruppe</button>
-          <button class="knapp" id="sc-kart">🗺 Kart ovenfra</button>
+          <button class="knapp" id="sc-kart" title="Vanlig kart med egen stilling og grunnpunkter">🗺 Kart</button>
         </div>
         <ol class="sc-liste" id="sc-liste"></ol>
         <button class="knapp primær stor" data-modus-gå="øv">Ferdig – start øving</button>

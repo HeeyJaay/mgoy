@@ -15,7 +15,7 @@ import { Kartoppsett, KartVisning, lesKoordinater } from "./kart.js";
 import { VR } from "./vr.js";
 import { VÅPEN, AKTIVT, velgVåpen, velgAmmo } from "./ballistikk.js";
 import { AMMO } from "./granater.js";
-import { Kjennetegn, dekningerFor, byggSomHindringer, byggHøyde, lokalFra } from "./kjennetegn.js";
+import { Kjennetegn, dekningerFor, byggSomHindringer, byggHøyde, takHøyde, lokalFra } from "./kjennetegn.js";
 import { tilpass } from "./tilpasning.js";
 import { Scenario, FIENDETYPER, midt } from "./scenario.js";
 import { VEGGMATERIALER, MATERIALER } from "./nedslag.js";
@@ -56,7 +56,7 @@ const tilstand = {
   mm: { retning: 12, avstand: doktrine.målmelding.avstand.standard, hva: doktrine.målmelding.måltyper[0].id },
   boble: null,          // {tekst, til}
   // Scenario-redigering (Oppsett): valgt gruppe, og hva som tegnes nå: {id, hvor: "bilde"|"kart", hva: "linje"|"rute"}
-  sc: { valgt: null, tegner: null },
+  sc: { valgt: null, tegner: null, kart: false, linjeA: null },
   zoom: { z: 1, cx: null, cy: null }, // forstørrelse under Kalibrer og Oppsett
   lupe: null,           // {sx, sy, bx, by} mens et punkt plasseres (skjerm- og bildepunkt)
   // Kalibrer ③: kjennetegnet som tegnes nå. fase: linje-bilde | linje-kart | bygg-kart | bygg-bilde | dekning-bilde
@@ -89,7 +89,7 @@ const blikkAktiv = () => tilstand.blikk.på && tilstand.modus === "øv" && !!ter
 const erPanorama = () => !!terreng.perspektiv?.panorama;
 const omløp = () => !!terreng.perspektiv?.omløp;
 /** Forstørrelse (zoom) under Kalibrer (ikke kartet) og Oppsett, når bildet vises. */
-const zoombar = () => !!terreng.bilde && ((tilstand.modus === "kalibrer" && !kartAktivt()) || tilstand.modus === "oppsett") && !skisseAktiv();
+const zoombar = () => !!terreng.bilde && (tilstand.modus === "kalibrer" || tilstand.modus === "oppsett") && !kartAktivt() && !skisseAktiv();
 const zoomAktiv = () => zoombar() && tilstand.zoom.z > 1.001;
 function oppdaterVis() {
   if (zoomAktiv()) {
@@ -306,11 +306,12 @@ function tegn() {
     if (p.dem && ["horisont", "kontroll", "grunnpunkter"].includes(tilstand.kalSteg)) tegnSilhuett(p);
     if (tilstand.kalSteg === "kontroll" && tilstand.testpunkt) tegnTestpunkt(p);
     if (tilstand.kalSteg === "grunnpunkter" && p.kalibrert) tegnGrunnpunkter(p, grunnpunkter.liste, tilstand.skisse.plasser?.id ?? null);
-    if (tilstand.kalSteg === "kjennetegn") tegnKjennetegn(p);
+    if (tilstand.kalSteg === "kjennetegn") { tegnKjennetegn(p); tegnAvvik(p); }
+    if (tilstand.kalSteg === "horisont") tegnAvvik(p);
   }
   if ((tilstand.modus === "øv" || tilstand.modus === "oppsett") && p.kalibrert) {
     const v = { g, p, tilSkjerm, s: vis.s, nå: performance.now(), ramme: erPanorama() ? { ...R, bunn: Math.min(R.bunn, vis.h) } : null };
-    if (tilstand.modus === "oppsett" || (!fiender.soldater.length && !fiender.kjøretøy.length)) tegnScenarioIBilde(v);
+    if (tilstand.modus === "oppsett") tegnScenarioIBilde(v); // i Øv vises ikke startlinjer og ruter
     tegnScenelag(v);
     if (!kikkertAktiv()) våpen.tegnVåpen(v);
     if (tilstand.modus === "øv" && tilstand.gp.vis.length) tegnGrunnpunkter(p, tilstand.gp.vis.map((id) => grunnpunkter.finn(id)).filter(Boolean), tilstand.gp.valgt);
@@ -660,7 +661,7 @@ function tegnSkisse(p) {
   }
 
   // Scenario: startlinjer og ruter
-  if (tilstand.modus === "oppsett" || (tilstand.modus === "øv" && !fiender.soldater.length && !fiender.kjøretøy.length)) tegnScenarioISkisse(S);
+  if (tilstand.modus === "oppsett") tegnScenarioISkisse(S);
   // Fiender og kjøretøy som er ute
   if (tilstand.modus === "øv") {
     for (const s of [...fiender.soldater, ...fiender.kjøretøy]) {
@@ -1116,6 +1117,7 @@ function settHint() {
   const sct = tilstand.sc.tegner;
   if (tilstand.modus === "oppsett" && sct) {
     const n = scenario.finn(sct.id)?.navn ?? "";
+    if (kartAktivt() && sct.hva === "linje") { visHint(tilstand.sc.linjeA ? `Trykk der startlinja til «${n}» slutter` : `Trykk i kartet der startlinja til «${n}» begynner`); return; }
     visHint(sct.hva === "linje" ? `Trykk og dra på bakken for startlinja til «${n}»` : `Trykk punkt for punkt der «${n}» skal gå – trykk «Ferdig» i lista når ruta er tegnet`); return;
   }
   if (tilstand.modus === "kalibrer" && tilstand.kalSteg === "kjennetegn") { visHint(kjHint()); return; }
@@ -1136,7 +1138,10 @@ function settModus(m) {
   if (m !== "terreng" && !terreng.bilde) return;
   if ((m === "øv" || m === "oppsett") && !terreng.perspektiv.kalibrert) { m = "kalibrer"; }
   if (m !== "kalibrer") tilstand.kj = { id: null, fase: null, hjørne: 0, del: "fot" };
-  if (m !== "oppsett") tilstand.sc.tegner = null;
+  if (m !== "oppsett") {
+    tilstand.sc.tegner = null; tilstand.sc.linjeA = null; tilstand.sc.kart = false;
+    $("#sc-kart").classList.remove("aktiv"); $("#sc-kart").textContent = "🗺 Kart";
+  }
   tilstand.lupe = null;
   tilstand.modus = m;
   if (m === "oppsett") { visScenario(); setTimeout(tegnPlassOvenfra, 0); }
@@ -1184,7 +1189,7 @@ function settKalSteg(steg) {
   if (steg === "kart") tilstand.zoom = { z: 1, cx: null, cy: null };
   tilstand.kalSteg = steg;
   if (steg === "kjennetegn") visKjennetegn();
-  if (steg === "horisont") $("#tp-fov-valg").hidden = terreng.perspektiv?.type !== "pinhole";
+  if (steg === "horisont") { $("#tp-fov-valg").hidden = terreng.perspektiv?.type !== "pinhole"; visTilpasning(); }
   oppdaterSceneknapper();
   $$("[data-steg]").forEach((b) => b.classList.toggle("valgt", b.dataset.steg === steg));
   $$("[data-stegpanel]").forEach((p) => p.classList.toggle("aktiv", p.dataset.stegpanel === steg));
@@ -1219,7 +1224,7 @@ function nyttTerreng() {
   tilstand.hånd = null;
   tilstand.zoom = { z: 1, cx: null, cy: null };
   tilstand.kj = { id: null, fase: null, hjørne: 0, del: "fot" };
-  tilstand.sc = { valgt: null, tegner: null };
+  tilstand.sc = { valgt: null, tegner: null, kart: false, linjeA: null };
   fiender.fjern(); scenario.stopp(); våpen.skader.fjern();
   kjennetegn.last(terreng.bildeId);
   scenario.last(terreng.bildeId);
@@ -1835,39 +1840,76 @@ function visGpKalStatus() {
   el.className = `status ${klasse}`; el.textContent = tekst;
 }
 /**
- * «Tilpass til kartet»: horisont og kamerahøyde (og retningen til klokka 12 / synsfeltet når det er valgt) justeres
- * så grunnpunktene, byggenes hjørner og linjene i kartet havner der de er merket i bildet.
+ * Punktene som kobler kartet til bildet: grunnpunkter i både kart og bilde, og byggenes hjørner (foten, og toppen
+ * når veggens høyde er oppgitt). id brukes for å utelate punkter.
  */
-$("#beregn-horisont").addEventListener("click", () => {
-  if (!kartoppsett.klar) { visHint("Sett kamerastedet i kartet (①) først", 2500); return; }
-  const p = terreng.perspektiv, punkter = [];
+function kalPunkter() {
+  const p = terreng.perspektiv, ut = [];
   for (const gp of grunnpunkter.liste) {
-    if (grunnpunkter.harKart(gp) && grunnpunkter.harBilde(gp)) punkter.push({ navn: gp.navn, lat: gp.lat, lon: gp.lon, hy: 0, x: gp.u * p.bredde, y: gp.v * p.høyde });
+    if (grunnpunkter.harKart(gp) && grunnpunkter.harBilde(gp)) ut.push({ id: `gp:${gp.id}`, navn: gp.navn, lat: gp.lat, lon: gp.lon, hy: 0, x: gp.u * p.bredde, y: gp.v * p.høyde });
   }
   for (const b of kjennetegn.bygg) {
     for (const m of kjennetegn.merkedeHjørner(b, p)) {
       const [lat, lon] = b.kart[m.i];
-      if (m.fot) punkter.push({ navn: `${b.navn} hj. ${m.i + 1}`, lat, lon, hy: 0, x: m.fot[0], y: m.fot[1] });
-      if (m.topp && b.høyde) punkter.push({ navn: `${b.navn} hj. ${m.i + 1} topp`, lat, lon, hy: b.høyde, x: m.topp[0], y: m.topp[1], vekt: 0.7 });
+      if (m.fot) ut.push({ id: `b:${b.id}:${m.i}`, navn: `${b.navn} hj. ${m.i + 1}`, lat, lon, hy: 0, x: m.fot[0], y: m.fot[1] });
+      if (m.topp && b.høyde) ut.push({ id: `b:${b.id}:${m.i}:t`, navn: `${b.navn} hj. ${m.i + 1} topp`, lat, lon, hy: b.høyde, x: m.topp[0], y: m.topp[1], vekt: 0.7 });
     }
   }
-  const linjer = kjennetegn.linjer.map((l) => ({ navn: l.navn, kart: l.kart, bilde: l.bilde.map(([u, v]) => [u * p.bredde, v * p.høyde]) }));
-  const frie = { retning: $("#tp-retning").checked, kamH: p.kamHAuto || p.kamH == null, fov: $("#tp-fov").checked };
-  const r = tilpass({ p, oppsett: kartoppsett, dem: p.dem, punkter, linjer, frie });
+  return ut;
+}
+function kalLinjer() {
+  const p = terreng.perspektiv;
+  return kjennetegn.linjer.filter((l) => l.bilde.length >= 2 && l.kart.length >= 2)
+    .map((l) => ({ id: `l:${l.id}`, navn: l.navn, kart: l.kart, bilde: l.bilde.map(([u, v]) => [u * p.bredde, v * p.høyde]) }));
+}
+const MAKS_MEDIAN_PX = 40;
+
+/**
+ * «Tilpass til kartet»: horisont og kamerahøyde (og retningen til klokka 12 / synsfeltet når det er valgt) justeres
+ * så grunnpunktene, byggenes hjørner og linjene i kartet havner der de er merket i bildet. Punkter du har tatt bort
+ * i lista, brukes ikke. Tilpasningen brukes bare når medianavviket er lite nok (ett feilmerket punkt velter den ikke).
+ */
+$("#beregn-horisont").addEventListener("click", () => {
+  if (!kartoppsett.klar) { visHint("Sett kamerastedet i kartet (①) først", 2500); return; }
+  const p = terreng.perspektiv, ute = new Set(kjennetegn.utelatt);
+  const punkter = kalPunkter().filter((q) => !ute.has(q.id)), linjer = kalLinjer().filter((l) => !ute.has(l.id));
+  // Kamerahøyden kan bare bestemmes når punktene ligger på ulik avstand (ellers bytter den bare plass med horisonten)
+  const avst = punkter.map((q) => kartoppsett.peiling(q.lat, q.lon).avstand).filter((d) => d > 1);
+  const avstSpredning = avst.length ? Math.max(...avst) / Math.min(...avst) : 1;
+  const kamHFri = (p.kamHAuto || p.kamH == null) && (avstSpredning >= 1.6 || (p.kamH == null && !p.ref));
+  const frie = { retning: $("#tp-retning").checked, kamH: kamHFri, fov: $("#tp-fov").checked };
+  let r = tilpass({ p, oppsett: kartoppsett, dem: p.dem, punkter, linjer, frie });
+  // Synsfeltet kan bare bestemmes når punktene er spredt utover bildet
+  if (!r.feil && r.fri.fov && r.spredning.side < 0.35) r = { ...tilpass({ p, oppsett: kartoppsett, dem: p.dem, punkter, linjer, frie: { ...frie, fov: false } }), fovLåst: true };
   const st = $("#tp-status");
+  tilstand.kalRes = r.feil ? null : r;
   if (r.feil) {
     // Bare grunnpunkter i kartet og bildet: den enkle utregningen
-    const r2 = grunnpunkter.liste.some((gp) => grunnpunkter.harKart(gp) && grunnpunkter.harBilde(gp)) ? autoKalibrer({ melding: true }) : null;
+    const r2 = punkter.some((q) => q.id.startsWith("gp:")) ? autoKalibrer({ melding: true }) : null;
     st.textContent = r2 ? "Horisonten er beregnet fra grunnpunktene." : r.feil;
     if (!r2) visHint(r.feil, 3200);
+    visTilpasning();
     return;
   }
   const verst = [...r.detaljer].sort((a, b) => b.feil - a.feil)[0];
-  if (r.rest > 60) {
-    // Passer for dårlig: noe er nok merket feil – ingenting endres
-    st.textContent = `Kartet og bildet passer ikke sammen (snittavvik ${Math.round(r.rest)} px) – ingenting er endret. `
-      + (verst ? `Sjekk «${verst.navn}» (${Math.round(verst.feil)} px) og at hjørner og linjer er merket i samme rekkefølge.` : "");
+  // Nok gode punkter? Hver fri størrelse (horisont, retning, kamerahøyde, synsfelt) trenger et punkt, pluss ett til kontroll.
+  const grense = Math.max(25, 3 * r.median), gode = r.detaljer.filter((d) => d.feil <= grense).length;
+  const trengs = 2 + r.fri.retning + r.fri.kamH + r.fri.fov;
+  if (r.median <= MAKS_MEDIAN_PX && gode < trengs) {
+    st.className = "status adv";
+    st.textContent = `For få punkter som stemmer (${gode} av ${r.detaljer.length}, trenger ${trengs}) – ingenting er endret. `
+      + (verst && verst.feil > grense ? `«${verst.navn}» avviker ${Math.round(verst.feil)} px – sjekk det eller ta det bort. ` : "")
+      + "Legg inn flere grunnpunkter, hjørner eller en linje.";
     visHint("Tilpasningen ble ikke brukt – se forklaringen", 2500);
+    visTilpasning();
+    return;
+  }
+  if (r.median > MAKS_MEDIAN_PX) {
+    st.className = "status adv";
+    st.textContent = `Kartet og bildet passer ikke sammen (medianavvik ${Math.round(r.median)} px) – ingenting er endret. `
+      + (verst ? `Verst: «${verst.navn}» (${Math.round(verst.feil)} px). Sjekk at hjørnene er merket i samme rekkefølge i kart og bilde, og ta bort punkter som er feil.` : "");
+    visHint("Tilpasningen ble ikke brukt – se forklaringen", 2500);
+    visTilpasning();
     return;
   }
   if (r.fri.retning) settKartRetning(r.retning);
@@ -1877,24 +1919,90 @@ $("#beregn-horisont").addEventListener("click", () => {
   p.lagre(terreng.bildeId);
   kjNøkkel = "";
   synkKamH(); synkKalKontroller(); oppdaterKalStatus(); visGpKalStatus(); oppdaterFaner(); tegnPåNytt();
+  const råd = [];
+  if (r.n + r.linjer < 4) råd.push("legg inn flere punkter");
+  if (!r.fri.kamH && (p.kamHAuto || p.kamH == null)) råd.push("kamerahøyden ble ikke justert – ta med punkter både nært og langt unna");
+  if (r.spredning.side < 0.35) råd.push("retningen er usikker – ta med punkter ut mot venstre og høyre kant");
+  if (r.fovLåst) råd.push("synsfeltet ble ikke justert fordi punktene ligger for samlet");
+  const dårlige = r.detaljer.filter((d) => d.feil > Math.max(25, 3 * r.median));
+  if (dårlige.length) råd.push(`sjekk ${dårlige.map((d) => `«${d.navn}»`).join(", ")}`);
+  st.className = `status ${r.median <= 12 && !dårlige.length ? "ok" : "adv"}`;
   st.textContent = `Tilpasset etter ${r.n} punkt${r.n === 1 ? "" : "er"}${r.linjer ? ` og ${r.linjer} linje${r.linjer === 1 ? "" : "r"}` : ""}: `
-    + `snittavvik ${komma(r.rest, 1)} px${r.fri.retning ? `, klokka 12 = ${Math.round(r.retning)}°` : ""}, kamerahøyde ${komma(r.kamH, 1)} m`
-    + (r.fri.fov ? `, synsfelt ${Math.round(r.fov)}°` : "") + (verst && verst.feil > 25 ? `. Største avvik: «${verst.navn}» (${Math.round(verst.feil)} px) – sjekk det punktet.` : ".");
+    + `medianavvik ${komma(r.median, 1)} px${r.fri.retning ? `, klokka 12 = ${Math.round(r.retning)}°` : ""}, kamerahøyde ${komma(r.kamH, 1)} m`
+    + (r.fri.fov ? `, synsfelt ${Math.round(r.fov)}°` : "") + (råd.length ? `. Tips: ${råd.join("; ")}.` : ".");
+  visTilpasning();
   visHint("Bildet er tilpasset kartet", 2000);
 });
+
+/** Lista over punktene i tilpasningen: avvik i piksler (nå) og avkrysning for å bruke eller utelate. */
+function visTilpasning() {
+  const ol = $("#tp-detaljer"), p = terreng.perspektiv;
+  if (!ol || !p) return;
+  ol.replaceChildren();
+  const ute = new Set(kjennetegn.utelatt), lokal = lokalFra(kartoppsett);
+  const alle = [...kalPunkter(), ...kalLinjer().map((l) => ({ ...l, linje: true }))];
+  for (const q of alle) {
+    let feil = null;
+    if (!q.linje && lokal && p.kalibrert) {
+      const l = lokal(q.lat, q.lon), b = p.punkt(l.x, p.grunnY(l.x, l.z) + (q.hy ?? 0), l.z);
+      if (b) feil = Math.hypot(b.x - q.x, b.y - q.y);
+    } else if (q.linje) feil = tilstand.kalRes?.detaljer.find((d) => d.id === q.id)?.feil ?? null;
+    const li = document.createElement("li"), lab = document.createElement("label"), cb = document.createElement("input");
+    cb.type = "checkbox"; cb.checked = !ute.has(q.id);
+    cb.addEventListener("change", () => {
+      kjennetegn.utelatt = cb.checked ? kjennetegn.utelatt.filter((x) => x !== q.id) : [...kjennetegn.utelatt, q.id];
+      kjennetegn.lagre(); visTilpasning(); tegnPåNytt();
+    });
+    lab.append(cb, ` ${q.linje ? "〰 " : ""}${q.navn}`);
+    const v = document.createElement("small");
+    v.textContent = feil == null ? "–" : `${Math.round(feil)} px`;
+    v.className = feil == null ? "" : feil <= 10 ? "god" : feil <= 30 ? "middels" : "dårlig";
+    li.append(lab, v);
+    li.classList.toggle("ute", ute.has(q.id));
+    ol.append(li);
+  }
+  $("#tp-detaljer-seksjon").hidden = !alle.length;
+}
+
+/**
+ * Avvik i bildet (Horisont og Linjer og bygg): fra punktet slik det er merket i bildet til der kartet sier det skal
+ * være med kalibreringen nå. Grønn = under 10 px, gul = under 30 px, rød = mer.
+ */
+function tegnAvvik(p) {
+  const lokal = lokalFra(kartoppsett);
+  if (!lokal || !p.kalibrert) return;
+  const ute = new Set(kjennetegn.utelatt);
+  for (const q of kalPunkter()) {
+    const l = lokal(q.lat, q.lon), b = p.punkt(l.x, p.grunnY(l.x, l.z) + (q.hy ?? 0), l.z);
+    if (!b) continue;
+    const m = tilSkjerm(q.x, q.y), k = tilSkjerm(b.x, b.y), feil = Math.hypot(b.x - q.x, b.y - q.y);
+    const farge = ute.has(q.id) ? "#999" : feil <= 10 ? "#3c3" : feil <= 30 ? "#fc0" : "#f33";
+    g.strokeStyle = "rgba(0,0,0,.7)"; g.lineWidth = 4;
+    g.beginPath(); g.moveTo(m.x, m.y); g.lineTo(k.x, k.y); g.stroke();
+    g.strokeStyle = farge; g.lineWidth = 2; g.stroke();
+    g.fillStyle = farge; g.strokeStyle = "#000"; g.lineWidth = 1.5;
+    g.beginPath(); g.arc(k.x, k.y, 4, 0, Math.PI * 2); g.fill(); g.stroke();
+    if (feil > 10) merkelapp(`${Math.round(feil)}`, k.x + 6, k.y - 6, "left", 12);
+  }
+}
 
 // ---------------------------------------------------------------- Kalibrer ③: linjer, bygg og dekning
 const kjFarge = { linje: "#ff8a2a", bygg: "#ff5a3c", dekning: "#36c3ff" };
 const kjAktiv = () => tilstand.kj.id ? kjennetegn.finn(tilstand.kj.id) : null;
-const kjBildefase = () => /-bilde$/.test(tilstand.kj.fase ?? "");
+const kjBildefase = () => /-bilde$|^bygg-tak$/.test(tilstand.kj.fase ?? "");
+// Bygg i bildet: først foten ved hvert hjørne, så toppen av veggen ved de samme hjørnene, så (valgfritt) takets
+// omriss. I fot/topp betyr null «ikke merket ennå» og false «hoppet over» (synes ikke).
+const kjIkkeMerket = (a, i) => a[i] == null;
 function kjStart(id, fase) {
-  tilstand.kj = { id, fase, hjørne: 0, del: "fot" };
+  tilstand.kj = { id, fase, hjørne: 0, del: "fot", hist: [] };
   if (/-kart$/.test(fase) && !kartoppsett.harSted) { visHint("Sett kamerastedet i kartet (①) først", 2500); tilstand.kj.fase = null; }
   if (fase === "bygg-bilde") {
-    const b = kjAktiv();
-    let i = 0; while (i < b.kart.length && b.fot[i] && b.topp[i]) i++;
-    if (i >= b.kart.length) { i = 0; b.fot = []; b.topp = []; } // alt var merket: merk på nytt
-    tilstand.kj.hjørne = i; tilstand.kj.del = b.fot[i] ? "topp" : "fot";
+    const b = kjAktiv(), n = b.kart.length, k = tilstand.kj;
+    b.tak ??= [];
+    let i = [...Array(n).keys()].find((j) => kjIkkeMerket(b.fot, j));
+    if (i != null) { k.del = "fot"; k.hjørne = i; }
+    else if ((i = [...Array(n).keys()].find((j) => b.fot[j] && kjIkkeMerket(b.topp, j))) != null) { k.del = "topp"; k.hjørne = i; }
+    else { b.fot = []; b.topp = []; b.tak = []; k.del = "fot"; k.hjørne = 0; } // alt var merket: merk på nytt
   }
   oppdaterSceneknapper(); oppdaterKart(); visKjennetegn(); settHint(); tegnPåNytt();
 }
@@ -1924,17 +2032,21 @@ $("#kj-angre").addEventListener("click", () => {
   if (f === "linje-bilde") e.bilde.pop();
   else if (f === "linje-kart" || f === "bygg-kart") e.kart.pop();
   else if (f === "dekning-bilde") e.poly.pop();
-  else if (f === "bygg-bilde") {
-    if (k.del === "topp" && e.fot[k.hjørne]) { e.fot[k.hjørne] = null; k.del = "fot"; }
-    else if (k.hjørne > 0) { k.hjørne--; e.topp[k.hjørne] = null; k.del = "topp"; }
+  else if (f === "bygg-bilde" || f === "bygg-tak") {
+    const siste = k.hist?.pop();
+    if (!siste) return;
+    if (siste.tak) e.tak.pop();
+    else { e[siste.del][siste.i] = null; k.fase = "bygg-bilde"; k.del = siste.del; k.hjørne = siste.i; }
   }
   kjennetegn.lagre(); tegnKart(); visKjennetegn(); settHint(); tegnPåNytt();
 });
 $("#kj-hopp").addEventListener("click", () => {
   const e = kjAktiv(), k = tilstand.kj;
+  if (k.fase === "bygg-tak") { visHint(`«${e.navn}» er merket med flatt tak`, 2000); kjSlutt(); return; }
   if (k.fase !== "bygg-bilde") return;
-  if (k.del === "fot") { e.fot[k.hjørne] = null; e.topp[k.hjørne] = null; kjNesteHjørne(); }
-  else { e.topp[k.hjørne] = null; kjNesteHjørne(); }
+  e[k.del][k.hjørne] = false;
+  k.hist.push({ del: k.del, i: k.hjørne });
+  kjNesteHjørne();
   kjennetegn.lagre(); visKjennetegn(); settHint(); tegnPåNytt();
 });
 $("#kj-ferdig").addEventListener("click", () => {
@@ -1948,9 +2060,16 @@ $("#kj-ferdig").addEventListener("click", () => {
 });
 $("#kj-avbryt").addEventListener("click", () => kjSlutt());
 function kjNesteHjørne() {
-  const e = kjAktiv(), k = tilstand.kj;
-  k.hjørne++; k.del = "fot";
-  if (k.hjørne >= e.kart.length) { visHint(`«${e.navn}» er merket i bildet`, 2000); kjSlutt(); }
+  const e = kjAktiv(), k = tilstand.kj, n = e.kart.length;
+  const etter = (fra, test) => { for (let j = fra; j < n; j++) if (test(j)) return j; return null; };
+  let i = null;
+  if (k.del === "fot") {
+    i = etter(k.hjørne + 1, (j) => kjIkkeMerket(e.fot, j));
+    if (i == null) { k.del = "topp"; i = etter(0, (j) => e.fot[j] && kjIkkeMerket(e.topp, j)); }
+  } else i = etter(k.hjørne + 1, (j) => e.fot[j] && kjIkkeMerket(e.topp, j));
+  if (i != null) { k.hjørne = i; return; }
+  if (!e.fot.some(Boolean)) { visHint(`Ingen hjørner av «${e.navn}» er merket i bildet`, 2200); kjSlutt(); return; }
+  k.fase = "bygg-tak"; // til slutt: skråtak?
 }
 function kjKartpunkt(lat, lon) {
   const e = kjAktiv(), f = tilstand.kj.fase;
@@ -1965,10 +2084,8 @@ function kjBildepunkt(b) {
   const q = [u, b.y / p.høyde];
   if (f === "linje-bilde") e.bilde.push(q);
   else if (f === "dekning-bilde") e.poly.push(q);
-  else if (f === "bygg-bilde") {
-    if (k.del === "fot") { e.fot[k.hjørne] = q; k.del = "topp"; }
-    else { e.topp[k.hjørne] = q; kjNesteHjørne(); }
-  }
+  else if (f === "bygg-bilde") { e[k.del][k.hjørne] = q; k.hist.push({ del: k.del, i: k.hjørne }); kjNesteHjørne(); }
+  else if (f === "bygg-tak") { e.tak.push(q); k.hist.push({ tak: true }); }
   kjennetegn.lagre(); visKjennetegn(); settHint(); tegnPåNytt();
 }
 function kjHint() {
@@ -1978,7 +2095,10 @@ function kjHint() {
     case "linje-bilde": return `«${e.navn}»: trykk punkt for punkt langs linja i bildet – så «Ferdig»`;
     case "linje-kart": return `«${e.navn}»: trykk punkt for punkt langs den samme linja i kartet – så «Ferdig»`;
     case "bygg-kart": return `«${e.navn}»: trykk hjørnene i kartet (rundt bygget, de du ser i bildet først) – så «Ferdig»`;
-    case "bygg-bilde": return `«${e.navn}», hjørne ${k.hjørne + 1}: trykk ${k.del === "fot" ? "der veggen møter bakken" : "toppen av veggen (takfoten)"} – «Hopp over» om det ikke synes`;
+    case "bygg-bilde": return k.del === "fot"
+      ? `«${e.navn}», hjørne ${k.hjørne + 1}: trykk der veggen møter bakken – «Hopp over» om hjørnet ikke synes`
+      : `«${e.navn}», hjørne ${k.hjørne + 1}: trykk toppen av veggen (takfoten) rett over foten`;
+    case "bygg-tak": return `«${e.navn}»: skråtak? Trykk langs takets omriss (gavl og møne) fra venstre mot høyre – så «Ferdig». Flatt tak: «Flatt tak»`;
     case "dekning-bilde": return `«${e.navn}»: trykk rundt omrisset av det som dekker – så «Ferdig»`;
   }
   return "";
@@ -1992,7 +2112,8 @@ function visKjennetegn() {
   $("#kj-aktiv").hidden = !(e && k.fase);
   if (e && k.fase) {
     $("#kj-tekst").textContent = kjHint();
-    $("#kj-hopp").hidden = k.fase !== "bygg-bilde";
+    $("#kj-hopp").hidden = k.fase !== "bygg-bilde" && k.fase !== "bygg-tak";
+    $("#kj-hopp").textContent = k.fase === "bygg-tak" ? "Flatt tak" : "Hopp over";
   }
   const alle = [...kjennetegn.linjer.map((x) => ["linje", x]), ...kjennetegn.bygg.map((x) => ["bygg", x]), ...kjennetegn.dekninger.map((x) => ["dekning", x])];
   if (!alle.length) { const li = document.createElement("li"); li.className = "tom"; li.textContent = "Ingen linjer, bygg eller dekninger ennå."; ol.append(li); return; }
@@ -2002,8 +2123,8 @@ function visKjennetegn() {
     navn.append(`${type === "linje" ? "〰" : type === "bygg" ? "🏠" : "▧"} ${x.navn}`);
     if (type === "linje") info.textContent = ` · bilde ${x.bilde.length >= 2 ? "✓" : "–"} · kart ${x.kart.length >= 2 ? "✓" : "–"}`;
     else if (type === "bygg") {
-      const m = kjennetegn.merkedeHjørner(x, p), h = byggHøyde(kjennetegn, x, p, lokal);
-      info.textContent = ` · ${x.kart.length} hjørner · ${m.filter((q) => q.fot).length} i bildet · ${komma(h.h, 1)} m${h.oppgitt ? "" : h.målt ? " (målt)" : " (antatt)"}`;
+      const m = kjennetegn.merkedeHjørner(x, p), h = byggHøyde(kjennetegn, x, p, lokal), t = takHøyde(kjennetegn, x, p, lokal, h.h);
+      info.textContent = ` · ${x.kart.length} hjørner · ${m.filter((q) => q.fot).length} i bildet · vegg ${komma(h.h, 1)} m${h.oppgitt ? "" : h.målt ? " (målt)" : " (antatt)"}${t ? ` + tak ${komma(t, 1)} m` : ""}`;
     } else info.textContent = ` · ${x.poly.length} punkter`;
     navn.append(info);
     li.append(navn);
@@ -2081,6 +2202,9 @@ function tegnKjennetegn(p) {
     }
     const t = m.filter((q) => q.topp).map((q) => tilSkjerm(...q.topp));
     strek(t, "#ffd0c4", 1.5, [4, 4]);
+    const tak = (b.tak ?? []).map(([u, v]) => S(u, v));
+    strek(tak, "#ffd0c4", aktiv ? 3 : 2);
+    tak.forEach((q) => prikk(q, "#ffd0c4", aktiv ? 4.5 : 3));
     const første = m.find((q) => q.fot);
     if (første) { const a = tilSkjerm(...(første.topp ?? første.fot)); merkelapp(b.navn, a.x + 8, a.y - 10, "left", 14); }
   }
@@ -2338,6 +2462,7 @@ const RAD = Math.PI / 180;
 const norm360 = (g) => ((g % 360) + 360) % 360;
 const kartVisning = new KartVisning($("#kart"), {
   trykk(lat, lon) {
+    if (tilstand.modus === "oppsett") { scenarioKartTrykk(lat, lon); return; }
     if (tilstand.kalSteg === "kjennetegn") { kjKartpunkt(lat, lon); return; }
     if (tilstand.kart.velgSted || !kartoppsett.harSted) { settKartSted(lat, lon); return; }
     const pl = tilstand.kart.plasserGp && grunnpunkter.finn(tilstand.kart.plasserGp);
@@ -2361,7 +2486,7 @@ const kartVisning = new KartVisning($("#kart"), {
     if (underveis) { $("#kart-retning-verdi").textContent = `${Math.round(grader)}°`; return; }
     settKartRetning(grader);
   },
-  flyttPunkt(id, lat, lon) { grunnpunkter.settKart(id, lat, lon, kartoppsett); etterGrunnpunktEndring(); autoKalibrer(); },
+  flyttPunkt(id, lat, lon) { if (tilstand.modus === "oppsett") return; grunnpunkter.settKart(id, lat, lon, kartoppsett); etterGrunnpunktEndring(); autoKalibrer(); },
   velgPunkt(id) {
     const gp = grunnpunkter.finn(id); if (!gp) return;
     const q = grunnpunkter.harKart(gp) ? gp : null;
@@ -2417,8 +2542,9 @@ function synkKartKontroller() {
   $("#kart-status").textContent = !o.harSted ? "Kamerastedet er ikke satt."
     : `${iKart} grunnpunkt${iKart === 1 ? "" : "er"} i kartet.` + (terreng.info?.gps ? " Posisjonen er hentet fra bildet." : "");
 }
-const kartAktivt = () => tilstand.modus === "kalibrer" && !!terreng.bilde &&
-  (tilstand.kalSteg === "kart" || (tilstand.kalSteg === "kjennetegn" && /-kart$/.test(tilstand.kj.fase ?? "")));
+const kartAktivt = () => !!terreng.bilde && (
+  (tilstand.modus === "kalibrer" && (tilstand.kalSteg === "kart" || (tilstand.kalSteg === "kjennetegn" && /-kart$/.test(tilstand.kj.fase ?? ""))))
+  || (tilstand.modus === "oppsett" && tilstand.sc.kart && kartoppsett.klar));
 function oppdaterKart() {
   const på = kartAktivt();
   kartVisning.vis(på).then(() => {
@@ -2447,6 +2573,19 @@ function tegnKart() {
     ...kjennetegn.linjer.map((l) => ({ navn: l.navn, punkter: l.kart, lukket: false, farge: "#e0661b", aktiv: l.id === tilstand.kj.id })),
     ...kjennetegn.bygg.map((b) => ({ navn: b.navn, punkter: b.kart, lukket: true, farge: "#8c3b2e", aktiv: b.id === tilstand.kj.id })),
   ];
+  if (tilstand.modus === "oppsett") { // scenarioet: startlinjer og ruter; kamera og grunnpunkter står fast
+    const ll = (q) => { const g = kartoppsett.fraLokal(q.x, q.z); return [g.lat, g.lon]; };
+    const sc = [];
+    for (const gr of scenario.grupper) {
+      const aktiv = tilstand.sc.tegner?.id === gr.id, navn = `${FIENDETYPER[gr.type]?.ikon ?? ""} ${gr.navn} (${gr.tid} s)`;
+      if (gr.linje) sc.push({ navn, punkter: [ll(gr.linje.a), ll(gr.linje.b)], farge: scFarge(gr), aktiv });
+      const r = scRutePunkter(gr);
+      if (r.length >= 2) sc.push({ navn: "", punkter: r.map(ll), farge: scFarge(gr), stiplet: true });
+    }
+    if (tilstand.sc.linjeA) sc.push({ navn: "start", punkter: [ll(tilstand.sc.linjeA)], farge: "#000" });
+    kartVisning.tegn(kartoppsett, kartpunkter(), terreng.perspektiv.fovGrader, sc, { låst: true });
+    return;
+  }
   kartVisning.tegn(kartoppsett, kartpunkter(), terreng.perspektiv.fovGrader, former);
 }
 
@@ -2521,7 +2660,6 @@ vr = new VR({
   terreng, beholder: $(".scene"), steg,
   // Det som tegnes oppå terrenget i VR: fienders startlinje, fiender, sporlys og nedslag
   tegnOverlegg(v) {
-    if (!fiender.soldater.length && !fiender.kjøretøy.length) tegnScenarioIBilde(v);
     fiender.tegn(v);
     våpen.tegnScene(v);
   },
@@ -2603,9 +2741,11 @@ function visScenario() {
     li.append(topp, rad, tegn, info);
     ol.append(li);
   }
+  tegnKart();
 }
 function scTegn(gr, hva) {
   const t = tilstand.sc.tegner;
+  tilstand.sc.linjeA = null;
   tilstand.sc.tegner = t?.id === gr.id && t.hva === hva ? null : { id: gr.id, hva };
   if (tilstand.sc.tegner && hva === "rute" && !gr.linje) { visHint("Tegn startlinja først", 2000); tilstand.sc.tegner = { id: gr.id, hva: "linje" }; }
   visScenario(); settHint(); tegnPåNytt();
@@ -2616,7 +2756,30 @@ $("#sc-ny").addEventListener("click", () => {
   tilstand.sc.tegner = { id: gr.id, hva: "linje" };
   visScenario(); settHint(); tegnPåNytt();
 });
-$("#sc-kart").addEventListener("click", () => settSkisse(!tilstand.skisse.på));
+/** Oppsett: vanlig kart (Kartverket) med egen stilling og grunnpunkter – for å tegne startlinjer og ruter. */
+function settScenarioKart(på) {
+  if (på && !kartoppsett.klar) { visHint("Kartet trenger kamerasted og retning (Kalibrer ①) – bruker skissen i stedet", 2800); settSkisse(true); return; }
+  tilstand.sc.kart = på; tilstand.sc.linjeA = null;
+  if (på && tilstand.skisse.på) settSkisse(false);
+  $("#sc-kart").classList.toggle("aktiv", på);
+  $("#sc-kart").textContent = på ? "📷 Tilbake til bildet" : "🗺 Kart";
+  oppdaterSceneknapper(); oppdaterKart(); settHint(); tegnPåNytt();
+}
+$("#sc-kart").addEventListener("click", () => settScenarioKart(!tilstand.sc.kart));
+/** Trykk i kartet under Oppsett: startlinje (to trykk: start og slutt) eller rutepunkt. */
+function scenarioKartTrykk(lat, lon) {
+  const t = tilstand.sc.tegner, gr = scenario.finn(t?.id);
+  if (!gr) { visHint("Velg «✏ Startlinje» eller «〰 Rute» på en gruppe først", 2000); return; }
+  const q = kartoppsett.tilLokal(lat, lon), m = { x: q.x, z: q.z };
+  if (m.z < 5) { visHint("Må ligge foran egen stilling", 1500); return; }
+  if (t.hva === "linje") {
+    if (!tilstand.sc.linjeA) { tilstand.sc.linjeA = m; settHint(); tegnKart(); return; }
+    gr.linje = { a: tilstand.sc.linjeA, b: m };
+    tilstand.sc.linjeA = null;
+    linjeFerdig();
+  } else { gr.rute.push(m); scenario.lagre(); visScenario(); }
+  tegnKart();
+}
 
 /** Oppsett: trykk i bildet – startlinje (dra), rutepunkt, eller flytt utsnittet når det er zoomet. */
 function oppsettNed(ev) {

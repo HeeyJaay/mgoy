@@ -26,7 +26,7 @@ export function tilpass({ p, oppsett, dem, punkter = [], linjer = [], frie = {} 
   const [dø, dn] = dem ? enu(dem.lat, dem.lon) : [0, 0];
   const grunn = (ø, n) => dem ? dem.absHøyde(ø - dø, n - dn) - dem.h0 : 0;
 
-  const P = punkter.map((q) => { const [ø, n] = enu(q.lat, q.lon); return { navn: q.navn, ø, n, g: grunn(ø, n) + (q.hy ?? 0), x: q.x, y: q.y, vekt: q.vekt ?? 1 }; });
+  const P = punkter.map((q) => { const [ø, n] = enu(q.lat, q.lon); return { id: q.id, navn: q.navn, ø, n, g: grunn(ø, n) + (q.hy ?? 0), x: q.x, y: q.y, vekt: q.vekt ?? 1 }; });
   const L = [];
   for (const l of linjer) {
     if (l.kart.length < 2 || l.bilde.length < 2) continue;
@@ -43,7 +43,7 @@ export function tilpass({ p, oppsett, dem, punkter = [], linjer = [], frie = {} 
       const [x0, y0] = l.bilde[i - 1], [x1, y1] = l.bilde[i], d = Math.hypot(x1 - x0, y1 - y0), n = Math.max(1, Math.ceil(d / sb));
       for (let k = i === 1 ? 0 : 1; k <= n; k++) { const t = k / n; bilde.push([x0 + (x1 - x0) * t, y0 + (y1 - y0) * t]); }
     }
-    L.push({ navn: l.navn, kart, bilde });
+    L.push({ id: l.id, navn: l.navn, kart, bilde });
   }
   const frihet = P.length * 2 + L.length * 2;
   if (!frihet) return { feil: "Ingen grunnpunkter, bygg eller linjer er plassert både i kartet og i bildet ennå." };
@@ -87,7 +87,7 @@ export function tilpass({ p, oppsett, dem, punkter = [], linjer = [], frie = {} 
       const r = projiser(s, q.ø, q.n, q.g);
       const d2 = r ? du(r[0] - q.x) ** 2 + (r[1] - q.y) ** 2 : 1e6;
       sum += ρ(d2) * q.vekt;
-      detalj?.push({ navn: q.navn, feil: Math.sqrt(d2) });
+      detalj?.push({ id: q.id, navn: q.navn, feil: Math.sqrt(d2), bilde: [q.x, q.y], kart: r });
     }
     for (const l of L) {
       const pr = l.kart.map(([ø, n, g]) => projiser(s, ø, n, g));
@@ -105,7 +105,7 @@ export function tilpass({ p, oppsett, dem, punkter = [], linjer = [], frie = {} 
         ls += ρ(best); lm += Math.sqrt(best);
       }
       sum += ls / l.bilde.length * 4; // en linje teller som ca. fire punkter
-      detalj?.push({ navn: l.navn, feil: lm / l.bilde.length, linje: true });
+      detalj?.push({ id: l.id, navn: l.navn, feil: lm / l.bilde.length, linje: true, kartlinje: pr });
     }
     return sum;
   };
@@ -130,7 +130,15 @@ export function tilpass({ p, oppsett, dem, punkter = [], linjer = [], frie = {} 
   const detaljer = [];
   kost(s, detaljer);
   const rest = Math.sqrt(detaljer.reduce((a, d) => a + d.feil * d.feil, 0) / Math.max(1, detaljer.length));
-  return { retning: ((s.ψ % 360) + 360) % 360, yH: s.yH, kamH: Math.exp(s.lnh), fov: s.F, rest, n: P.length, linjer: L.length, detaljer, fri };
+  const fs = detaljer.map((d) => d.feil).sort((a, b) => a - b), median = fs.length ? fs[Math.floor((fs.length - 1) / 2)] : 0;
+  // Hvor godt bestemt er løsningen? Spredning i avstand (kamerahøyde) og sideveis (retning/synsfelt).
+  const avst = P.map((q) => Math.hypot(q.ø, q.n)).filter((d) => d > 1);
+  const xs = [...P.map((q) => q.x), ...L.flatMap((l) => l.bilde.map((b) => b[0]))];
+  const spredning = {
+    avstand: avst.length ? Math.max(...avst) / Math.min(...avst) : 1,
+    side: xs.length ? (Math.max(...xs) - Math.min(...xs)) / B : 0,
+  };
+  return { retning: ((s.ψ % 360) + 360) % 360, yH: s.yH, kamH: Math.exp(s.lnh), fov: s.F, rest, median, spredning, n: P.length, linjer: L.length, detaljer, fri };
 }
 
 /** Nelder–Mead: minimer f fra x0 med startsteg per parameter. */

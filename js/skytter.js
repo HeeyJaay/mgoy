@@ -122,19 +122,29 @@ export class Skytter {
     this.etter(rand(1500, 2300), () => this.salve());
   }
 
-  /** Aktiv skytter etter «Mål bekjempet»: let like ved referansepunktet {x, z}. */
+  /**
+   * Aktiv skytter etter «Mål bekjempet»: let rundt referansepunktet {x, z} (det bekjempede målet). Er ett mål
+   * mye nærmere oss enn de andre, tas det først (det er farligst). Er de omtrent like langt unna, tas det som ligger
+   * nærmest sideveis fra det forrige – så skytteren flytter ilden langs linja i stedet for å hoppe fram og tilbake.
+   */
   søkNær(ref) {
     if (!ref || this.opptatt) return;
     const D = Math.hypot(ref.x, ref.z), v = Math.atan2(ref.x, ref.z), nå = performance.now();
-    let best = null, bestD = Infinity;
+    const sett = [];
     for (const s of this.levendeMål()) {
       const side = (Math.atan2(s.x, s.z) - v) * D, dybde = s.avstand - D;
-      if (Math.abs(side) > 40 || Math.abs(dybde) > Math.max(40, 0.25 * D)) continue;
+      if (Math.abs(side) > 80 || Math.abs(dybde) > Math.max(60, 0.35 * D)) continue;
       // Han ser rett dit, så sjansen er stor – men en som ligger med hodet nede kan han gå glipp av
       const p = s.kjøretøy ? 1 : s.holdtNede?.(nå) ? 0.4 : s.pose?.hode[1] < 0.6 ? 0.75 : 0.97;
       if (Math.random() > p) continue;
-      const d = Math.hypot(s.x - ref.x, s.z - ref.z);
-      if (d < bestD) { best = s; bestD = d; }
+      sett.push({ s, side: Math.abs(side) });
+    }
+    let best = null;
+    if (sett.length) {
+      sett.sort((a, b) => a.s.avstand - b.s.avstand);
+      const [nærmest, neste] = sett, margin = Math.max(25, 0.15 * nærmest.s.avstand);
+      if (!neste || neste.s.avstand - nærmest.s.avstand > margin) best = nærmest.s; // klart nærmest oss
+      else best = sett.filter((o) => o.s.avstand - nærmest.s.avstand <= margin).sort((a, b) => a.side - b.side)[0].s;
     }
     if (best) {
       const side = (Math.atan2(best.x, best.z) - v) * D, dybde = best.avstand - D, deler = [];
