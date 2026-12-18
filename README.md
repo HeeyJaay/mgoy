@@ -45,7 +45,7 @@ I Øv starter **🥽 VR** VR-modus. Uten VR-briller heter knappen **🥽 360°**
 | `js/vapen.js` | Salver, sporlys (hvert 3. skudd), nedslag, rikosjetter, MG-pipe og munningsflamme |
 | `js/grunnpunkter.js` | Grunnpunkter per terrengbilde, plassert i bildet, i skissen (kart ovenfra) og/eller i kartet (GPS); editor under Kalibrer ①/②, målangivelse fra grunnpunkt i Øv |
 | `js/kalibrering.js` | Regner ut horisont (og kamerahøyde) fra grunnpunkter som ligger både i kartet og i bildet |
-| `js/terrengdata.js` | Terrengmodell: høydedata (Terrarium), skog og bygninger (OpenStreetMap), terrenglinje/silhuett, relieffskisse |
+| `js/terrengdata.js` | Terrengmodell: høydedata (Kartverket DTM, ellers Terrarium), skog og bygninger (OpenStreetMap), terrenglinje/silhuett, relieffskisse |
 | `js/granater.js` | 84 mm-ammunisjon til Carl Gustaf: typer, virkning og effekter (eksplosjon, røykteppe, lysgranat) |
 | `js/modell3d.js` | 3D-modell av våpenet (WebGL) i samme perspektiv som scenen; faller tilbake til tegnet pipe |
 | `js/lyd.js` | Syntetisk skuddlyd med terrengekko (Web Audio, ingen lydfiler) |
@@ -130,20 +130,25 @@ velges *h* slik at anslagene stemmer best med hverandre (minst to punkter på ul
 
 ### Terrengdata
 
-«Last ned terreng» (kamerasted må være satt) henter høydedata fra AWS Terrain Tiles (Terrarium, ca. 15 m rutenett,
-±1,5 km) og – hvis tilgjengelig – bygninger og skog fra OpenStreetMap via Overpass. Dataene lagres per bilde i
-`localStorage` og brukes til:
+«Last ned terreng» (kamerasted må være satt) henter høydedata fra Kartverkets terrengmodell (DTM 1 m via WCS på
+Geonorge, samplet til et 15 m rutenett, ±3 km). Utenfor Norge, eller hvis Kartverket ikke svarer, brukes AWS Terrain
+Tiles (Terrarium). Bygninger og skog (±1,5 km) hentes fra OpenStreetMap via Overpass. Flere Overpass-servere spørres
+samtidig, og den første som svarer brukes. Svarer ingen, kan du prøve igjen med «Hent skog og bygninger» uten å laste
+ned høydene på nytt. Dataene lagres per bilde i `localStorage` og brukes til:
 
-- synsstråler mot terrenget (`Perspektiv.tilBakke`), så avstander i bakker og dalsøkk blir riktige,
+- synsstråler mot terrenget (`Perspektiv.tilBakke`), så avstander i bakker og dalsøkk blir riktige. Strålen følges
+  helt til den treffer terrenget (utenfor modellen fortsetter kanthøyden, og svaret merkes som et grovt anslag), og
+  aldri flat mark når det finnes terrengdata. I ④ Kontroll vises også høydeforskjellen til punktet,
 - kulebaner som slår ned i terrenget og stoppes av hus og skog (`simuler(…, {bakke})`), og skyting mot mål i høyden,
 - fienders føtter på terrengets høyde,
 - terrenglinja i Kalibrer ③ og relieffet i skissen.
 
-Bare koordinatene til kamerastedet sendes til tjenestene, og først når du trykker på knappen. Terrenget er grovt
-(ca. 10 m nøyaktighet); skog regnes som 15 m høy og hus som 7 m hvis høyde mangler.
+Bare koordinatene til kamerastedet sendes til tjenestene, og først når du trykker på knappen. Skog regnes som 15 m høy og hus som 7 m hvis høyde mangler.
 
 ### Min plass (Øv)
 
 Under «Min plass» velger du hvor nr. 2 ligger i forhold til skytteren: **venstre** (MG-en foran og til høyre for deg),
-**høyre** (speilvendt) eller **bak** (MG-en rett foran deg), og kan finjustere sideveis og framover med glidebrytere.
-Valget huskes i nettleseren.
+**høyre** (speilvendt) eller **bak** (skytteren ligger foran deg). Bildet ovenfra viser deg (blå), skytteren, våpenet,
+klokkeretningene og hva bildet dekker. Trykk eller dra der for å flytte **munningen** (fremste punkt på løpet).
+Skytteren legger seg bak våpenet. Valget huskes i nettleseren. Når våpenet flytter seg (ny plass, kamerahøyde eller
+synsfelt), legges båndet, båndhaugen og hylsene ut på nytt der våpenet ligger.

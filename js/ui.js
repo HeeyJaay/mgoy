@@ -5,7 +5,7 @@ import { Skytter } from "./skytter.js";
 import { loggLinje, eksporter, formaterTid } from "./aar.js";
 import { Lyd } from "./lyd.js";
 import { Vapen, PLASSER } from "./vapen.js";
-import { Terrengmodell, hentTerreng } from "./terrengdata.js";
+import { Terrengmodell, hentTerreng, hentHindringerTil, HINDRING_RADIUS } from "./terrengdata.js";
 import { horisontFraPunkter } from "./kalibrering.js";
 import { startForbedringer } from "./forbedringer.js";
 import { Fiender, tegnStartlinje } from "./fiender.js";
@@ -335,7 +335,11 @@ function tegnTestpunkt(p) {
   sikte(q.x, q.y, "#00e5ff");
   const kl = Perspektiv.klokke(p.vinkelForX(x));
   const side = Math.round(b.sideavvik);
-  merkelapp(`${Math.round(p.panorama ? b.r : b.avstand)} m · kl. ${kl} · ${side === 0 ? "midt" : `${Math.abs(side)} m ${side < 0 ? "venstre" : "høyre"}`}`, q.x + 18, q.y + 26, "left");
+  merkelapp(`${b.utenfor ? "≈ " : ""}${Math.round(p.panorama ? b.r : b.avstand)} m · kl. ${kl} · ${side === 0 ? "midt" : `${Math.abs(side)} m ${side < 0 ? "venstre" : "høyre"}`}`, q.x + 18, q.y + 26, "left");
+  if (p.dem) {
+    const dh = Math.round(p.grunnY(b.sideavvik, b.avstand));
+    merkelapp(b.utenfor ? "utenfor høydedataene – grovt anslag" : `${dh === 0 ? "samme høyde som deg" : `${Math.abs(dh)} m ${dh < 0 ? "lavere" : "høyere"} enn deg`}`, q.x + 18, q.y + 46, "left", 14);
+  }
 }
 
 function sikte(x, y, farge) {
@@ -1565,13 +1569,22 @@ function kalGrunnlag() {
   });
   return { pk, r: horisontFraPunkter(p, pk, { kamH: p.kamHAuto ? null : p.kamH, dem: p.dem }) };
 }
-function kalTekst(r) {
+function kalTekst(r, pk) {
+  const p = terreng.perspektiv;
   const verst = [...r.brukt].sort((a, b) => Math.abs(b.feil) - Math.abs(a.feil))[0];
-  const stor = r.rest > terreng.perspektiv.høyde * 0.004;
+  const stor = r.rest > p.høyde * 0.004;
+  // Valgt kamerahøyde: sjekk om grunnpunktene passer klart bedre med en annen. Med terrengdata betyr det
+  // som regel at høyden i terrengmodellen ved kamerastedet avviker litt fra der bildet faktisk er tatt.
+  let tips = "";
+  if (!p.kamHAuto && p.kamH != null && pk) {
+    const a = horisontFraPunkter(p, pk, { kamH: null, dem: p.dem });
+    if (!a.feil && a.rest < r.rest * 0.6 && Math.abs(a.kamH - r.kamH) > 0.4)
+      tips = ` Grunnpunktene passer bedre med kamerahøyde ≈ ${komma(a.kamH, 1)} m (avvik ±${komma(a.rest)} px) – trykk «Auto» for å bruke den.`;
+  }
   return {
-    klasse: stor ? "adv" : "ok",
+    klasse: stor || tips ? "adv" : "ok",
     tekst: `Horisonten er beregnet fra ${r.n} grunnpunkt (kamerahøyde ${komma(r.kamH, 2)} m, avvik ±${komma(r.rest)} px).` +
-      (stor ? ` Størst avvik: «${verst.navn}» – sjekk plasseringen i bildet og i kartet.` : ""),
+      (stor ? ` Størst avvik: «${verst.navn}» – sjekk plasseringen i bildet og i kartet.` : "") + tips,
   };
 }
 /** Regn ut horisonten (og kamerahøyden hvis den ikke er valgt) fra grunnpunkter som er plassert i både kart og bilde. */
@@ -1596,8 +1609,8 @@ function visGpKalStatus() {
   else if (!iKart) tekst = "Ingen grunnpunkter i kartet ennå – legg dem inn i ①, eller lag dem her og plasser dem i kartet med 🌍.";
   else if (!begge) tekst = `${iKart} grunnpunkt i kartet. Trykk på ett i lista (📷) og så på foten av det i bildet.`;
   else {
-    const { r } = kalGrunnlag();
-    if (r.feil) { tekst = r.feil; klasse = "adv"; } else ({ tekst, klasse } = kalTekst(r));
+    const { r, pk } = kalGrunnlag();
+    if (r.feil) { tekst = r.feil; klasse = "adv"; } else ({ tekst, klasse } = kalTekst(r, pk));
   }
   el.className = `status ${klasse}`; el.textContent = tekst;
 }
@@ -1647,10 +1660,12 @@ function kobleTerreng() {
   synkTerrengKontroller(); synkHorisontKontroller();
 }
 function terrengTekst(d) {
-  const [lo, hi] = d.høydespenn, n = d.antall;
-  let t = `Høydedata ±${Math.round(d.radius / 100) / 10} km rundt kamerastedet (${Math.round(lo)} til ${Math.round(hi)} m i forhold til deg)`;
-  if (n.bygg || n.skog) t += `, ${n.bygg} bygninger og ${n.skog} skogflater`;
-  else if (d.kilde?.hindringerFeil) t += ". Skog og bygninger kunne ikke hentes – bare høyde brukes";
+  const [lo, hi] = d.høydespenn, n = d.antall, km = (m) => komma(m / 1000, 1);
+  const kilde = d.kilde?.høyde === "kartverket" ? "Kartverket" : d.kilde?.høyde === "terrarium" ? "Terrarium (grovere)" : null;
+  let t = `Høydedata ±${km(d.radius)} km rundt kamerastedet${kilde ? ` fra ${kilde}` : ""} (${Math.round(lo)} til ${Math.round(hi)} m i forhold til deg)`;
+  const r = km(Math.min(d.radius, HINDRING_RADIUS));
+  if (n.bygg || n.skog) t += `. ${n.bygg} bygninger og ${n.skog} skogflater innenfor ${r} km`;
+  else if (d.kilde?.hindringerFeil) t += ". Skog og bygninger: serverne (OpenStreetMap/Overpass) svarte ikke – trykk «Hent skog og bygninger» for å prøve igjen";
   else if (d.kilde?.hentet && !n.bygg && !n.skog) t += ". Ingen skog/bygninger registrert";
   return t + ".";
 }
@@ -1658,6 +1673,7 @@ function synkTerrengKontroller() {
   const p = terreng.perspektiv, st = $("#terreng-status");
   if (!p) return;
   $("#terreng-fjern").hidden = !p.dem;
+  $("#terreng-hindringer-igjen").hidden = !p.dem || p.dem.antall.bygg + p.dem.antall.skog > 0 || tilstand.terrengLaster;
   $("#terreng-last").textContent = p.dem ? "⟳ Last ned på nytt" : "⬇ Last ned terreng";
   if (tilstand.terrengLaster) return;
   st.textContent = p.dem ? terrengTekst(p.dem)
@@ -1691,6 +1707,21 @@ async function lastTerreng() {
   tegnPåNytt();
 }
 $("#terreng-last").addEventListener("click", lastTerreng);
+$("#terreng-hindringer-igjen").addEventListener("click", async () => {
+  const p = terreng.perspektiv, id = terreng.bildeId, st = $("#terreng-status"), kn = $("#terreng-hindringer-igjen");
+  if (!p?.dem || tilstand.terrengLaster) return;
+  tilstand.terrengLaster = true; kn.disabled = true;
+  try {
+    const ny = await hentHindringerTil(p.dem, (t) => { st.textContent = t; });
+    if (terreng.bildeId !== id) return;
+    if (!ny.lagre(id)) visHint("Terrenget ble ikke lagret (nettleserens lagringsplass er full)", 3500);
+    p.dem = ny; silhuettBuf = null;
+  } catch (e) {
+    console.error(e);
+    p.dem.kilde = { ...p.dem.kilde, hindringerFeil: String(e.message ?? e) };
+  } finally { tilstand.terrengLaster = false; kn.disabled = false; }
+  synkTerrengKontroller(); tegnPåNytt();
+});
 $("#terreng-fjern").addEventListener("click", () => {
   const p = terreng.perspektiv;
   p.dem = null; Terrengmodell.slett(terreng.bildeId); silhuettBuf = null;
@@ -1711,6 +1742,7 @@ function synkPlass() {
   velg("#plassvalg", pl.id);
   $("#plassinfo").textContent = info ? `Jeg ligger ${info.navn.toLowerCase()}: ${info.tekst}.`
     : `Egendefinert plass: ${komma(Math.abs(pl.side), 2)} m ${pl.side >= 0 ? "til venstre for" : "til høyre for"} skytteren (MG-en er ${pl.side >= 0 ? "til høyre" : "til venstre"} for meg).`;
+  tegnPlassOvenfra();
   $("#plass-side").value = pl.side;
   $("#plass-side-verdi").textContent = `${komma(pl.side, 2)} m`;
   $("#plass-foran").value = pl.foran ?? 0;
@@ -1721,6 +1753,78 @@ function leggInnPlass() {
   våpen.settPlass("egen", { side, foran: foran > 0 ? foran : null });
   synkPlass(); tegnPåNytt();
 }
+// Plassen sett ovenfra: nr. 2 (deg) i origo, klokka 12 opp. Munningen (fremste punkt på løpet) flyttes ved å
+// trykke/dra; skytteren tegnes liggende bak våpenet. Kileformen er det bildet viser.
+const PLASS_OMRÅDE = { x0: -3, x1: 3, z0: -2, z1: 4.4 };
+const plassLerret = $("#plass-ovenfra");
+function plassTilPx(x, z, W, H) { const o = PLASS_OMRÅDE; return [(x - o.x0) / (o.x1 - o.x0) * W, (o.z1 - z) / (o.z1 - o.z0) * H]; }
+function tegnPlassOvenfra() {
+  const GRAD = Math.PI / 180, c = plassLerret, dpr = window.devicePixelRatio || 1, B = c.clientWidth;
+  if (!B) return;
+  const Hh = c.clientHeight || B;
+  if (c.width !== Math.round(B * dpr) || c.height !== Math.round(Hh * dpr)) { c.width = Math.round(B * dpr); c.height = Math.round(Hh * dpr); }
+  const q = c.getContext("2d"); q.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const W = B, H = Hh, P = (x, z) => plassTilPx(x, z, W, H), o = PLASS_OMRÅDE, mpx = W / (o.x1 - o.x0);
+  q.fillStyle = "#6d8a48"; q.fillRect(0, 0, W, H);
+  // Rutenett hver meter
+  q.strokeStyle = "rgba(255,255,255,.16)"; q.lineWidth = 1; q.font = "600 11px system-ui"; q.fillStyle = "rgba(255,255,255,.7)";
+  for (let x = Math.ceil(o.x0); x <= o.x1; x++) { const [a] = P(x, 0); q.beginPath(); q.moveTo(a, 0); q.lineTo(a, H); q.stroke(); }
+  for (let z = Math.ceil(o.z0); z <= o.z1; z++) { const [, b] = P(0, z); q.beginPath(); q.moveTo(0, b); q.lineTo(W, b); q.stroke(); if (z > 0) q.fillText(`${z} m`, 4, b - 3); }
+  // Det bildet viser (kile) og klokkeretningene
+  const p = terreng.perspektiv, [ox, oy] = P(0, 0), langt = 20;
+  if (p) {
+    const halv = p.panorama ? 33 * GRAD : Math.min(80, p.fovGrader / 2) * GRAD;
+    q.beginPath(); q.moveTo(ox, oy); q.lineTo(...P(-Math.sin(halv) * langt, Math.cos(halv) * langt)); q.lineTo(...P(Math.sin(halv) * langt, Math.cos(halv) * langt)); q.closePath();
+    q.fillStyle = "rgba(255,255,255,.13)"; q.fill();
+  }
+  for (const kl of [10, 11, 12, 1, 2]) {
+    const v = Perspektiv.vinkelForKlokke(kl) * GRAD, [ex, ey] = P(Math.sin(v) * langt, Math.cos(v) * langt);
+    q.setLineDash([6, 5]); q.lineWidth = kl === 12 ? 2 : 1; q.strokeStyle = kl === 12 ? "rgba(255,215,0,.9)" : "rgba(255,255,255,.45)";
+    q.beginPath(); q.moveTo(ox, oy); q.lineTo(ex, ey); q.stroke(); q.setLineDash([]);
+    const t = Math.min(1, (oy - 14) / Math.max(1, oy - ey)), lx = ox + (ex - ox) * t, ly = oy + (ey - oy) * t;
+    q.fillStyle = kl === 12 ? "#ffd700" : "rgba(255,255,255,.85)"; q.font = "700 12px system-ui"; q.textAlign = "center";
+    if (lx > 10 && lx < W - 10) q.fillText(`kl. ${kl}`, lx, Math.max(12, ly));
+  }
+  q.textAlign = "left";
+  const kropp = (x, zHode, farge, kant) => { // liggende person, hodet framover
+    const [hx, hy] = P(x, zHode), b = 0.46 * mpx, l = 1.65 * mpx;
+    q.fillStyle = farge; q.strokeStyle = kant; q.lineWidth = 1.5;
+    q.beginPath(); q.roundRect(hx - b / 2, hy + 0.12 * mpx, b, l, b * 0.35); q.fill(); q.stroke();
+    q.beginPath(); q.arc(hx, hy, 0.11 * mpx, 0, Math.PI * 2); q.fill(); q.stroke();
+  };
+  // Deg (nr. 2): øynene i origo
+  kropp(0, -0.08, "#2f7fd8", "#0b2e57");
+  // Våpenet og skytteren
+  const m = våpen.munning(), pl = våpen.plass;
+  const mx = m?.x ?? pl.side, mz = m?.z ?? pl.foran ?? 1.9, L = 1.22;
+  kropp(mx, mz - L - 0.18, "#4b5a33", "#1c2412");
+  const [ax, ay] = P(mx, mz), [bx, by] = P(mx, mz - L), [fx, fy] = P(mx, mz - 0.38);
+  q.strokeStyle = "#111"; q.lineCap = "round";
+  q.lineWidth = Math.max(2, 0.05 * mpx); q.beginPath(); q.moveTo(fx - 0.22 * mpx, fy + 0.12 * mpx); q.lineTo(fx, fy); q.lineTo(fx + 0.22 * mpx, fy + 0.12 * mpx); q.stroke(); // tofot
+  q.lineWidth = Math.max(3, 0.07 * mpx); q.beginPath(); q.moveTo(ax, ay); q.lineTo(bx, by); q.stroke();
+  q.lineWidth = Math.max(5, 0.12 * mpx); q.beginPath(); const [rx, ry] = P(mx, mz - 0.55), [sx, sy] = P(mx, mz - 1.05); q.moveTo(rx, ry); q.lineTo(sx, sy); q.stroke();
+  q.lineCap = "butt";
+  q.strokeStyle = "#000"; q.lineWidth = 4; q.beginPath(); q.arc(ax, ay, 9, 0, Math.PI * 2); q.stroke();
+  q.strokeStyle = "#ffd700"; q.lineWidth = 2.5; q.beginPath(); q.arc(ax, ay, 9, 0, Math.PI * 2); q.stroke();
+  const etikett = (t, x, y) => { q.font = "700 12px system-ui"; q.lineWidth = 3; q.strokeStyle = "rgba(0,0,0,.8)"; q.strokeText(t, x, y); q.fillStyle = "#fff"; q.fillText(t, x, y); };
+  const tilH = ax < W - 90;
+  q.textAlign = tilH ? "left" : "right"; etikett("Munning", ax + (tilH ? 13 : -13), ay + 4);
+  const [kx, ky] = P(mx, mz - L - 1.1); q.textAlign = "center"; etikett("Skytter", kx, Math.min(H - 6, ky));
+  etikett("Deg", ox, Math.min(H - 6, oy + 0.9 * mpx));
+  q.textAlign = "left";
+  q.font = "600 12px system-ui"; q.fillStyle = "#fff";
+  etikett(`Munning: ${komma(Math.abs(mx), 2)} m ${mx >= 0 ? "til høyre" : "til venstre"}, ${komma(mz, 2)} m foran deg`, 6, H - 8);
+}
+function flyttPlass(ev) {
+  const r = plassLerret.getBoundingClientRect(), o = PLASS_OMRÅDE;
+  const x = o.x0 + (ev.clientX - r.left) / r.width * (o.x1 - o.x0), z = o.z1 - (ev.clientY - r.top) / r.height * (o.z1 - o.z0);
+  const s = (v) => Math.round(v * 20) / 20;
+  våpen.settPlass("egen", { side: s(Math.max(-2.8, Math.min(2.8, x))), foran: s(Math.max(0.3, Math.min(4.3, z))) });
+  synkPlass(); tegnPåNytt();
+}
+plassLerret.addEventListener("pointerdown", (ev) => { plassLerret.setPointerCapture(ev.pointerId); flyttPlass(ev); });
+plassLerret.addEventListener("pointermove", (ev) => { if (plassLerret.hasPointerCapture(ev.pointerId)) flyttPlass(ev); });
+new ResizeObserver(() => tegnPlassOvenfra()).observe(plassLerret);
 $("#plass-side").addEventListener("input", leggInnPlass);
 $("#plass-foran").addEventListener("input", leggInnPlass);
 synkPlass();

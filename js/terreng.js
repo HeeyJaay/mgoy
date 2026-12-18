@@ -105,28 +105,32 @@ export class Perspektiv {
   }
 
   /**
-   * Som tilBakke, men mot terrengmodellen: følg synsstrålen til den treffer bakken (høyden fra this.dem).
-   * Returnerer undefined når strålen ikke treffer terrenget innenfor modellen og går nedover (da brukes flat mark).
+   * Som tilBakke, men mot terrengmodellen: følg synsstrålen til den treffer bakken (høyden fra this.dem, med
+   * jordkrumning). Utenfor modellen fortsetter terrenget med høyden langs kanten, så en stråle som går nedover
+   * alltid treffer – da merkes svaret med utenfor: true (avstanden er et grovt anslag). Aldri flat mark her:
+   * ser man ned i en dal, ville flat mark gi alt for korte avstander.
    */
   tilBakkeTerreng(x, y, bak) {
     const [dx, dy, dz] = this.stråle(x, y), h = this.kamerahøyde, hd = Math.hypot(dx, dz);
     if (hd < 1e-6) return null;
     if (this.panorama) { if (!bak && Math.cos(this.asimut(x)) < 0.05) return null; }
     else if (dz <= 1e-4) return null;
-    const sx = dx / hd, sz = dz / hd, helning = dy / hd, maks = this.dem.radius;
-    const over = (s) => h + helning * s - this.dem.høyde(sx * s, sz * s);
-    let s = 2, forrige = 0, steg = 1.5;
-    if (over(s) <= 0) return { avstand: sz * s, sideavvik: sx * s, r: s };
+    const sx = dx / hd, sz = dz / hd, helning = dy / hd, R = this.dem.radius;
+    const maks = helning < 0 ? Math.max(20000, R * 6) : R;
+    const krum = (1 - 0.13) / (2 * 6371000); // jordkrumning minus lysbrytning
+    const over = (s) => h + helning * s + krum * s * s - this.dem.høyde(sx * s, sz * s);
+    const svar = (t) => ({ avstand: sz * t, sideavvik: sx * t, r: t, utenfor: t > R });
+    let s = 0.5, forrige = 0, steg = 0.5;
+    if (over(s) <= 0) return svar(s);
     while (s < maks) {
-      forrige = s; s += steg; steg = Math.min(25, steg * 1.04);
+      forrige = s; s += steg; steg = Math.min(s < R ? 15 : 100, steg * 1.04);
       if (over(s) <= 0) {
         let lo = forrige, hi = s;
-        for (let i = 0; i < 22; i++) { const m = (lo + hi) / 2; (over(m) > 0 ? (lo = m) : (hi = m)); }
-        const t = (lo + hi) / 2;
-        return { avstand: sz * t, sideavvik: sx * t, r: t };
+        for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; (over(m) > 0 ? (lo = m) : (hi = m)); }
+        return svar((lo + hi) / 2);
       }
     }
-    return helning < 0 ? undefined : null;
+    return null;
   }
 
   /** Høyden (m) av bakken i punktet (x, z) over kamerastedets bakke. 0 uten terrengmodell. */

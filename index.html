@@ -183,6 +183,7 @@
             <button class="knapp" id="terreng-last">⬇ Last ned terreng</button>
             <button class="knapp" id="terreng-fjern" hidden>Fjern</button>
           </div>
+          <button class="knapp" id="terreng-hindringer-igjen" hidden>⟳ Hent skog og bygninger</button>
           <label class="avkrysning"><input type="checkbox" id="terreng-hindringer" checked> Med skog og bygninger</label>
           <p class="info liten-info" id="terreng-status"></p>
           <button class="knapp primær" data-gå-steg="grunnpunkter">Neste: grunnpunkter i bildet</button>
@@ -196,6 +197,10 @@
         <h2>Min plass</h2>
         <div class="rutenett r3" id="plassvalg"></div>
         <p class="info liten-info" id="plassinfo"></p>
+        <canvas id="plass-ovenfra" class="plass-ovenfra" role="img"
+          aria-label="Plassen sett ovenfra. Trykk eller dra for å flytte munningen på våpenet."></canvas>
+        <p class="info liten-info">Sett ovenfra, klokka 12 opp. Du ligger nederst i midten (blå). Trykk eller dra for å
+          flytte <b>munningen</b> (fremste punkt på løpet) – skytteren legger seg bak våpenet.</p>
         <details class="plassfin">
           <summary>Finjuster plassen</summary>
           <label class="glider">Sideveis: <b id="plass-side-verdi">0,55 m</b>

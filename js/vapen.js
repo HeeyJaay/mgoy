@@ -26,7 +26,7 @@ const MUNNING_SKJERM = 0.72; // (0.82 før: da lå mekanismen – båndet og hyl
 export const PLASSER = {
   venstre: { navn: "Til venstre for skytteren", side: 0.55, foran: null, tekst: "MG-en er foran og til høyre for deg" },
   høyre: { navn: "Til høyre for skytteren", side: -0.55, foran: null, tekst: "MG-en er foran og til venstre for deg" },
-  bak: { navn: "Bak skytteren", side: 0.12, foran: 2.5, tekst: "MG-en er rett foran deg, litt til høyre" },
+  bak: { navn: "Bak skytteren", side: 0.3, foran: 3.3, tekst: "skytteren ligger foran deg, MG-en er litt til høyre" },
 };
 const PLASS_NØKKEL = "mgoy.plass";
 function lesPlass() {
@@ -318,7 +318,15 @@ export class Vapen {
 
   /** Lag båndene (kjedene) for våpenet hvis de mangler eller våpenet er byttet. */
   sjekkKjeder(m) {
+    // Båndet, haugen og hylsene ligger i verdenskoordinater rundt våpenet. Har våpenet flyttet seg (ny
+    // kamerahøyde, nytt synsfelt eller ny plass), legges de på nytt der det står nå – ellers blir haugen
+    // liggende igjen i den gamle høyden og båndet går «oppover» fra matingen.
+    const k = this.kjedeM;
+    if (k && Math.hypot(m.x - k.x, m.y - k.y, m.z - k.z) > 0.01) {
+      this.kjedeFor = null; this.hylser = []; this.løseBånd = []; this.båndUt = null;
+    }
     if (this.kjedeFor === V.id) return;
+    this.kjedeM = { x: m.x, y: m.y, z: m.z };
     if (this.kjedeVåpen !== V.id) { // nytt våpen: full ammunisjon, ingen løse bånd
       this.kjedeVåpen = V.id; this.igjen = V.ammunisjon ?? 200; this.løseBånd = []; this.båndUt = null;
       this.nyttBånd(); this.nyPipe();
