@@ -36,6 +36,7 @@ I Øv starter **🥽 VR** VR-modus. Uten VR-briller heter knappen **🥽 360°**
 | `index.html`, `css/stil.css` | Oppsett og stil (høy kontrast, store knapper) |
 | `js/ui.js` | Inngangsmodul: faner, scenetegning, kalibrering, knappepanel |
 | `js/kommandoer.js` | **Kommandobuss** – all input som kommandoobjekter, med logg |
+| `js/panorama.js` | Syr flere bilder sammen til et sylinderpanorama (punkter, matching, rotasjon, blending) |
 | `js/terreng.js` | Bakgrunnsbilde, demobilder (vanlig og 360°-panorama) og perspektivmodell (hullkamera, sylinder- og 360°-panorama) |
 | `js/bildeinfo.js` | Leser metadata fra bildefila: GPS-posisjon og kompassretning (EXIF), brennvidde, Photo Sphere-data (GPano) |
 | `js/kart.js` | Kart (Kartverket topo via Leaflet i `vendor/leaflet/`): kamerasted, retning til klokka 12 og grunnpunkter med GPS-posisjon |
@@ -110,6 +111,16 @@ y = yH + f · atan(h / r)              (360°)
 
 Linjer med lik avstand er fortsatt vannrette og klokkeretninger loddrette. `xC` (klokka 12) velges i
 Kalibrer ③. 360°-panorama går rundt sideveis («Se rundt», ◀ ▶). Skyting og fiender foregår i sektoren foran.
+
+### Sy panorama av flere bilder (`js/panorama.js`)
+
+Flere bilder tatt fra samme sted (kameraet dreies) sys sammen i nettleseren, uten eksterne biblioteker eller opplasting:
+Harris-hjørner og BRIEF-beskrivelser på sylinderbøyde gråtonebilder → matching (forholdstest + kryssjekk) →
+ren rotasjon per bildepar med RANSAC og Horns metode → felles brennvidde finjusteres (EXIF 35 mm-ekvivalent er
+utgangspunkt) → dreiningene justeres mot alle naboer → aksen kameraet ble dreid om blir loddrett (rett horisont) →
+lysstyrken jevnes ut → sylinderpanorama med myke overganger. Resultatet får kjent synsfelt og horisont, og GPS/kompass
+fra bildene. «Lagre panoramaet» gir en JPEG med GPano/MGOY-XMP, så synsfelt, horisont, GPS og kompass gjenkjennes
+når fila lastes opp igjen.
 
 ### Kart og GPS
 

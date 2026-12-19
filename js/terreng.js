@@ -283,6 +283,10 @@ function oppdagType(B, H, info = {}) {
       horisont: ((gp.fullHøyde ?? gp.fullBredde / 2) / 2 - gp.topp) / høyde,
     };
   }
+  if (gp?.projeksjon === "cylindrical" && gp.synsfelt) {
+    // Sydd i MGØY: kjent synsfelt og horisont
+    return { type: "sylinder", fov: gp.synsfelt * B / (gp.bredde ?? B), horisont: gp.horisont ?? 0.5 };
+  }
   const a = B / H;
   if (a > 1.9 && a < 2.1) return { type: "equirekt", fov: 360, horisont: 0.5 };
   if (a >= 2.1) {
@@ -386,6 +390,20 @@ export class Terreng {
     c.getContext("2d").drawImage(bitmap, 0, 0, c.width, c.height);
     bitmap.close?.();
     this.sett(c, `fil:${fil.name}:${fil.size}`, null, null, info);
+  }
+
+  /** Bruk et panorama sydd i appen (lerret + resultat fra panorama.js). */
+  settSydd(lerret, r, bildeId) {
+    const full = Math.round(lerret.width * 360 / r.fov);
+    const info = {
+      gpano: {
+        projeksjon: "cylindrical", fullBredde: full, fullHøyde: Math.round(full / 2),
+        bredde: lerret.width, høyde: lerret.height, venstre: Math.round((full - lerret.width) / 2), topp: 0,
+        retning: r.retning, synsfelt: r.fov, horisont: r.horisont,
+      },
+    };
+    if (r.gps) info.gps = r.gps;
+    this.sett(lerret, bildeId, null, null, info);
   }
 
   lastDemo() {

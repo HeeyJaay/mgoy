@@ -19,6 +19,7 @@ import { Kjennetegn, dekningerFor, byggSomHindringer, byggHøyde, takHøyde, lok
 import { tilpass } from "./tilpasning.js";
 import { Scenario, FIENDETYPER, midt } from "./scenario.js";
 import { VEGGMATERIALER, MATERIALER } from "./nedslag.js";
+import { syFiler, panoramaSomJpeg } from "./panorama.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -1249,6 +1250,56 @@ async function fraFil(ev) {
   try { await terreng.lastFil(fil); nyttTerreng(); }
   catch (e) { console.error(e); visHint("Klarte ikke å lese bildet", 2500); }
 }
+let sydd = null;
+async function syPanorama(ev) {
+  const filer = [...(ev.target.files ?? [])];
+  ev.target.value = "";
+  if (!filer.length) return;
+  const boks = $("#sy-status"), tekst = boks.querySelector(".sy-tekst"), linje = boks.querySelector(".sy-linje > div");
+  boks.hidden = false; boks.querySelector(".sy-knapper").hidden = true; boks.classList.remove("feil");
+  if (filer.length < 2) { tekst.textContent = "Velg minst to bilder samtidig (hold inne for å merke flere)."; boks.classList.add("feil"); return; }
+  if (filer.length > 12) { tekst.textContent = "Velg høyst 12 bilder."; boks.classList.add("feil"); return; }
+  filer.sort((a, b) => a.lastModified - b.lastModified || a.name.localeCompare(b.name));
+  $("#sy-filer").disabled = true;
+  try {
+    const r = await syFiler(filer, { fremdrift: (t, a) => { tekst.textContent = t; linje.style.width = `${Math.round(a * 100)}%`; } });
+    if (r.feil) { tekst.textContent = r.feil; boks.classList.add("feil"); return; }
+    const c = document.createElement("canvas");
+    c.width = r.bredde; c.height = r.høyde;
+    c.getContext("2d").putImageData(new ImageData(r.data, r.bredde, r.høyde), 0, 0);
+    let h = 0;
+    for (const f of filer) for (const t of `${f.name}:${f.size};`) h = (Math.imul(h, 31) + t.charCodeAt(0)) | 0;
+    const id = `sydd:${(h >>> 0).toString(36)}`;
+    sydd = { lerret: c, r, navn: `panorama-${new Date().toISOString().slice(0, 10)}.jpg` };
+    const rp = r.rapport;
+    const deler = [
+      `Ferdig: ${rp.brukt.length} bilder, ${Math.round(r.fov)}° bredt.`,
+      `Hvert bilde dekker ${rp.fovEnkelt.toFixed(1).replace(".", ",")}°${rp.exif ? " (brennvidde fra bildene, finjustert)" : " (regnet ut fra overlappen)"}.`,
+    ];
+    if (rp.kamera) deler.push(`Kamera: ${rp.kamera}.`);
+    if (rp.utelatt.length) deler.push(`Utelatt (fant ikke overlapp): ${rp.utelatt.join(", ")}.`);
+    deler.push(r.gps ? "GPS fra bildene." : "Ingen GPS i bildene – sett plassen på kartet.");
+    if (r.retning == null) deler.push("Ingen kompassretning – sett klokka 12 på kartet.");
+    tekst.textContent = deler.join(" ");
+    linje.style.width = "100%";
+    boks.querySelector(".sy-knapper").hidden = false;
+    terreng.settSydd(c, r, id);
+    nyttTerreng();
+  } catch (e) {
+    console.error(e);
+    tekst.textContent = "Klarte ikke å sy bildene sammen (for lite minne eller ukjent bildeformat?).";
+    boks.classList.add("feil");
+  } finally { $("#sy-filer").disabled = false; }
+}
+$("#sy-filer").addEventListener("change", syPanorama);
+$("#sy-lagre").addEventListener("click", async () => {
+  if (!sydd) return;
+  const blob = await panoramaSomJpeg(sydd.lerret, sydd.r);
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = sydd.navn;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+});
 $("#kamera").addEventListener("change", fraFil);
 $("#opplasting").addEventListener("change", fraFil);
 $("#demo").addEventListener("click", () => { terreng.lastDemo(); nyttTerreng(); });

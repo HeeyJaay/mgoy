@@ -9,7 +9,14 @@ export async function lesBildeinfo(fil) {
   let buf;
   try { buf = await fil.slice(0, 1024 * 1024).arrayBuffer(); } catch { return info; }
   try { Object.assign(info, lesExif(new DataView(buf))); } catch {}
-  try { const gp = lesGPano(buf); if (gp) info.gpano = gp; } catch {}
+  try {
+    const gp = lesGPano(buf);
+    if (gp) {
+      info.gpano = gp;
+      // Panorama sydd i MGØY: GPS ligger i XMP (lerretet tar ikke med EXIF)
+      if (!info.gps && gp.lat != null && gp.lon != null) info.gps = { lat: gp.lat, lon: gp.lon };
+    }
+  } catch {}
   return info;
 }
 
@@ -46,6 +53,8 @@ function lesTiff(dv, t) {
   };
   const ut = {};
   const ifd0 = ifd(u32(4));
+  const kamera = [ifd0[0x010f], ifd0[0x0110]].filter((s) => typeof s === "string" && s.trim()).map((s) => s.trim());
+  if (kamera.length) ut.kamera = kamera[1]?.startsWith(kamera[0]) ? kamera[1] : kamera.join(" ");
   if (ifd0[0x8769]) {
     const ex = ifd(ifd0[0x8769]);
     if (ex[0xa405]) ut.brennvidde35 = ex[0xa405];
@@ -70,6 +79,7 @@ function lesGPano(buf) {
     return m ? (m[1] ?? m[2]) : null;
   };
   const tall = (navn) => { const v = felt(navn); return v != null && v !== "" && isFinite(+v) ? +v : null; };
+  const mgoy = (navn) => { const m = tekst.match(new RegExp(`MGOY:${navn}="([^"]*)"`)); return m && isFinite(+m[1]) ? +m[1] : null; };
   return {
     projeksjon: felt("ProjectionType"),
     fullBredde: tall("FullPanoWidthPixels"),
@@ -79,5 +89,6 @@ function lesGPano(buf) {
     venstre: tall("CroppedAreaLeftPixels") ?? 0,
     topp: tall("CroppedAreaTopPixels") ?? 0,
     retning: tall("PoseHeadingDegrees"),
+    synsfelt: mgoy("Synsfelt"), horisont: mgoy("Horisont"), lat: mgoy("Lat"), lon: mgoy("Lon"),
   };
 }

@@ -65,6 +65,15 @@
           🖼 Last opp bilde
           <input type="file" id="opplasting" accept="image/*" hidden>
         </label>
+        <label class="knapp stor">
+          🧩 Sy panorama av flere bilder
+          <input type="file" id="sy-filer" accept="image/*" multiple hidden>
+        </label>
+        <div id="sy-status" class="sy-status" hidden>
+          <div class="sy-tekst"></div>
+          <div class="sy-linje"><div></div></div>
+          <div class="sy-knapper" hidden><button class="knapp" id="sy-lagre">💾 Lagre panoramaet</button></div>
+        </div>
         <button class="knapp stor" id="demo">⛰ Bruk demobilde</button>
         <button class="knapp stor" id="demo-pano">🌐 Demo-panorama (360°)</button>
         <p class="info">Ta bildet stående, rett fram mot terrenget, med telefonen/nettbrettet holdt vannrett.
@@ -72,6 +81,10 @@
         <p class="info"><b>Panorama:</b> Last opp et 360°-bilde (2:1, fra 360-kamera eller Street View-appen) eller et
           bredt mobilpanorama. Typen gjenkjennes automatisk og kan endres under Kalibrer. I panoramaet velger du selv
           hvor klokka 12 er.</p>
+        <p class="info"><b>Sy panorama:</b> Stå på ett sted og ta 2–8 bilder mens du dreier deg, med omtrent en tredjedel
+          overlapp mellom nabobildene. Bruk vanlig kamera (1×, ikke vidvinkel 0,5×) og hold samme zoom. Velg alle bildene
+          samtidig. Brennvidde og GPS leses fra bildene, synsfeltet regnes ut, og horisonten rettes opp. Alt skjer på
+          enheten – bildene sendes ingen steder. Lagre gjerne panoramaet, så slipper du å sy det på nytt.</p>
       </section>
 
       <!-- 2 KALIBRER -->

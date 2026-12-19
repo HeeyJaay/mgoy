@@ -203,3 +203,11 @@ body { display: flex; flex-direction: column; }
 .tp-detaljer small.god { color: #1a7f1a; font-weight: 700; }
 .tp-detaljer small.middels { color: #a06b00; font-weight: 700; }
 .tp-detaljer small.dårlig { color: #c22; font-weight: 700; }
+
+/* Sy panorama */
+.sy-status { border: 2px solid #000; border-radius: 8px; padding: 8px 10px; margin: 6px 0; background: #fff; font-size: 14px; }
+.sy-status.feil { border-color: #c22; color: #c22; }
+.sy-linje { height: 8px; background: #ddd; border-radius: 4px; margin: 6px 0; overflow: hidden; }
+.sy-linje > div { height: 100%; width: 0; background: #1a7f1a; transition: width .2s; }
+.sy-status.feil .sy-linje { display: none; }
+.sy-knapper { margin-top: 6px; }
