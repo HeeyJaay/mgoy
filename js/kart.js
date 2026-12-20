@@ -142,6 +142,11 @@ export class KartVisning {
     this.lag.clearLayers();
     for (const f of former) {
       if (!f.punkter.length) continue;
+      if (f.enkel) { // flate uten hjørnemerker og navn (ildsektor, kartruter)
+        L.polygon(f.punkter, { color: f.farge, weight: f.vekt ?? 1.5, opacity: 0.9, fillColor: f.fyllfarge ?? f.farge, fillOpacity: f.fyll ?? 0.2,
+          dashArray: f.stiplet ? "4 4" : null, interactive: false }).addTo(this.lag);
+        continue;
+      }
       const stil = { color: f.farge, weight: f.aktiv ? 5 : f.stiplet ? 3 : 4, opacity: 0.95, fillOpacity: 0.25, interactive: false, dashArray: f.stiplet ? "8 6" : f.aktiv && f.lukket ? "6 4" : null };
       if (f.lukket && f.punkter.length >= 3) L.polygon(f.punkter, stil).addTo(this.lag);
       else if (f.punkter.length >= 2) L.polyline(f.punkter, stil).addTo(this.lag);

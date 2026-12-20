@@ -138,5 +138,61 @@
     "opprettet": 1797589115075,
     "utført": true,
     "utførtDato": 1797590887001
+  },
+  {
+    "id": "e6538e01-544a-4f1c-ab41-7b976a81b5f2",
+    "tekst": "Rekkevidden for kart-tiles må være lenger enn 3 km",
+    "opprettet": 1797763221821,
+    "utført": true,
+    "utførtDato": 1797763935917
+  },
+  {
+    "id": "b5f93266-8d0c-4b0c-b9fe-dd3fa2065e01",
+    "tekst": "Horisonten lar seg ikke tenge, det er ikke terrengdata for dette tror jeg.  Trenger å kunne tegne kart-tiles lenger ut enn 3km.",
+    "opprettet": 1797763592244,
+    "utført": true,
+    "utførtDato": 1797763935917
+  },
+  {
+    "id": "b2827f76-3e84-472a-98b2-683c8ae498d7",
+    "tekst": "Tegning av overlay med busker og trær skal være mer som \"sprayboks\" eller \"malepensel\" i ett tegneprogram.",
+    "opprettet": 1797763731599,
+    "utført": true,
+    "utførtDato": 1797764698785
+  },
+  {
+    "id": "44d46bde-b9a0-473d-bfc3-e7a70ecdda86",
+    "tekst": "Når fienden har tatt 50% tap så flykter de",
+    "opprettet": 1797797795287,
+    "utført": false,
+    "utførtDato": null
+  },
+  {
+    "id": "fdebdf93-e694-4e27-af3b-45d686dc3a36",
+    "tekst": "En fiende som er nedholdt, vil av og til prøve å forflytte seg ved å krype",
+    "opprettet": 1797797988429,
+    "utført": false,
+    "utførtDato": null
+  },
+  {
+    "id": "078724c9-fc0e-404b-a2b9-bfd3febda4fc",
+    "tekst": "Jeg opplever å noengang se vannsprut fra asfalt.  Det må tydeliggjøre hva slagsunderlag det er i hennhold til kartet, slik at vi får riktig kulespurt ved nedslag.",
+    "opprettet": 1797798077540,
+    "utført": false,
+    "utførtDato": null
+  },
+  {
+    "id": "7171fdf1-9f4a-403d-acd3-0382015b765d",
+    "tekst": "Skytteren vil ikke selv melde ett mål bekjempet.",
+    "opprettet": 1797799595415,
+    "utført": false,
+    "utførtDato": null
+  },
+  {
+    "id": "201f656e-0caf-40f4-9177-96100cca09d2",
+    "tekst": "Man kan gi to korrigeringer samtidig.\neks, dersom man sier lang, høyre, så korrigeres det nærmere og til høyre  samtidig",
+    "opprettet": 1797799655228,
+    "utført": false,
+    "utførtDato": null
   }
 ]

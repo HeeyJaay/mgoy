@@ -211,3 +211,11 @@ body { display: flex; flex-direction: column; }
 .sy-linje > div { height: 100%; width: 0; background: #1a7f1a; transition: width .2s; }
 .sy-status.feil .sy-linje { display: none; }
 .sy-knapper { margin-top: 6px; }
+
+/* Kalibrering: tilpasningsblokken (flyttes mellom ⑤ og ⑨) */
+.tp-blokk { display: flex; flex-direction: column; gap: 8px; }
+.tp-blokk[hidden] { display: none; }
+.steg .knapp { line-height: 1.15; padding: 4px 6px; }
+.avkrysning input[type=checkbox] { flex: none; }
+.kj-pensel { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; }
+.kj-pensel[hidden] { display: none; }

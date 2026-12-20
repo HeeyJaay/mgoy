@@ -15,10 +15,11 @@ import { Kartoppsett, KartVisning, lesKoordinater } from "./kart.js";
 import { VR } from "./vr.js";
 import { VÅPEN, AKTIVT, velgVåpen, velgAmmo } from "./ballistikk.js";
 import { AMMO } from "./granater.js";
-import { Kjennetegn, dekningerFor, byggSomHindringer, byggHøyde, takHøyde, lokalFra } from "./kjennetegn.js";
+import { Kjennetegn, DEKNINGSTYPER, dekningerFor, byggSomHindringer, byggHøyde, takHøyde, lokalFra, maskeFor, nyMaske, lagreMaske, vedMaskeLastet } from "./kjennetegn.js";
 import { tilpass } from "./tilpasning.js";
 import { Scenario, FIENDETYPER, midt } from "./scenario.js";
-import { VEGGMATERIALER, MATERIALER } from "./nedslag.js";
+import { VEGGMATERIALER, MATERIALER, FUKTIGHET, settFuktighet } from "./nedslag.js";
+import { forvarm as forvarmPartikler } from "./partikler.js";
 import { syFiler, panoramaSomJpeg } from "./panorama.js";
 
 const $ = (s) => document.querySelector(s);
@@ -33,7 +34,11 @@ const kjennetegn = new Kjennetegn();
 const scenario = new Scenario();
 let vr = null, vrStøttet = false; // VR-modulen (settes opp lenger ned)
 const lyd = new Lyd();
-const våpen = new Vapen({ perspektiv: () => terreng.perspektiv, lyd, underlag: (x, z) => terreng.bakkefarge(x, z) });
+const våpen = new Vapen({
+  perspektiv: () => terreng.perspektiv, lyd, underlag: (x, z) => terreng.bakkefarge(x, z),
+  bildefarge: (x, y, z) => { const q = terreng.perspektiv?.punkt(x, y, z); return q ? terreng.farge(q.x, q.y) : null; },
+  dis: () => { const p = terreng.perspektiv; return p ? terreng.farge(p.xC, p.horisontY - 6, 4) : null; },
+});
 const fiender = new Fiender({
   lyd,
   grunn: (x, z) => terreng.perspektiv?.grunnY(x, z) ?? 0,
@@ -50,7 +55,9 @@ const fiender = new Fiender({
 
 const tilstand = {
   modus: "terreng",
-  kalSteg: "horisont",
+  // Pensel for malte dekninger (⑧): verktøy, størrelse i skjermpiksler, siste punkt i strøket, angre-bilder, peker
+  pensel: { verktøy: "pensel", str: 40, sist: null, angre: [], peker: null },
+  kalSteg: "kart",
   refAvstand: 300,
   testpunkt: null,      // {x, y} i bildepiksler
   visLinjer: true,
@@ -191,7 +198,7 @@ let kjNøkkel = "";
 function sikreKjennetegn() {
   const p = terreng.perspektiv;
   if (!p) return;
-  const n = [kjennetegn.versjon, p.horisontY, p.kamerahøyde, p.fovGrader, p.senterU, kartoppsett.retning, kartoppsett.lat, kartoppsett.lon, p.dem?.h0 ?? "-"].join("|");
+  const n = [kjennetegn.versjon, p.horisontY, p.helning, p.kamerahøyde, p.fovGrader, p.senterU, kartoppsett.retning, kartoppsett.lat, kartoppsett.lon, p.dem?.h0 ?? "-"].join("|");
   if (n === kjNøkkel) return;
   kjNøkkel = n;
   p.dekninger = [];
@@ -242,12 +249,45 @@ function tegnBilde() {
   } else g.drawImage(terreng.bilde, vis.ox, vis.oy, bw, bh);
 }
 
+/** Skjermposisjonene (x) bildet tegnes i – flere når et 360°-panorama går rundt. */
+function bildekopier() {
+  const bw = terreng.bilde.width * vis.s;
+  if (!omløp()) return [vis.ox];
+  const ut = [];
+  for (let k = Math.floor(-vis.ox / bw); vis.ox + k * bw < vis.b; k++) ut.push(vis.ox + k * bw);
+  return ut;
+}
+/** Tegn en maske (malt dekning) over bildet på skjermen. */
+function tegnMaske(c, m) {
+  for (const ox of bildekopier()) c.drawImage(m.lerret, ox, vis.oy, m.b * m.s * vis.s, m.h * m.s * vis.s);
+}
+let flateLerret = null;
+/** Malt dekning: bildet tegnes på nytt bare der det er malt (spray gir hull, så det bak skimtes). */
+function tegnMaskeflate(d) {
+  const t = (flateLerret ??= document.createElement("canvas"));
+  if (t.width !== lerret.width || t.height !== lerret.height) { t.width = lerret.width; t.height = lerret.height; }
+  const c = t.getContext("2d"), dpr = lerret.width / Math.max(1, fit.b);
+  c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = "source-over"; c.clearRect(0, 0, t.width, t.height);
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  tegnMaske(c, d.maske);
+  c.globalCompositeOperation = "source-in";
+  const bw = terreng.bilde.width * vis.s, bh = terreng.bilde.height * vis.s;
+  for (const ox of bildekopier()) c.drawImage(terreng.bilde, ox, vis.oy, bw, bh);
+  c.globalCompositeOperation = "source-over";
+  g.save(); g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalAlpha = 1 - (d.innsyn ?? 0);
+  g.drawImage(t, 0, 0);
+  g.restore();
+}
+
 /** Bildet innenfor en dekning tegnes på nytt oppå det som er bak den. */
 function tegnDekningsflate(d) {
+  if (d.malt) { tegnMaskeflate(d); return; }
   g.save();
   g.beginPath();
   d.poly.forEach(([x, y], i) => { const q = tilSkjerm(x, y); i ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y); });
   g.closePath(); g.clip();
+  g.globalAlpha = 1 - (d.innsyn ?? 0); // delvis innsyn: det som er bak, skimtes gjennom
   tegnBilde();
   g.restore();
 }
@@ -259,14 +299,14 @@ function tegnDekningsflate(d) {
 function tegnScenelag(v) {
   const p = v.p, D = p.dekninger ?? [];
   if (!D.length) { fiender.tegn(v); våpen.tegnScene(v); return; }
-  const snitt = (d) => { const xs = d.poly.map((q) => q[0]); return d.dybde((Math.min(...xs) + Math.max(...xs)) / 2); };
+  const snitt = (d) => { if (d.snitt != null) return d.snitt; const xs = d.poly.map((q) => q[0]); return d.dybde((Math.min(...xs) + Math.max(...xs)) / 2); };
   const sortert = D.map((d) => ({ d, m: snitt(d) })).sort((a, b) => b.m - a.m).map((o) => o.d);
   const bånd = (x, z) => {
     const q = p.punkt(x, p.grunnY(x, z), z);
     if (!q) return sortert.length;
     const dd = p.dybde(x, z);
     let b = 0;
-    for (let j = 0; j < sortert.length; j++) if (dd <= sortert[j].dybde(q.x) + 0.3) b = j + 1;
+    for (let j = 0; j < sortert.length; j++) if (dd <= sortert[j].dybde(q.x, q.y) + 0.3) b = j + 1;
     return b;
   };
   for (let k = 0; k <= sortert.length; k++) {
@@ -304,11 +344,13 @@ function tegn() {
     if (tilstand.visLinjer && p.kalibrert) tegnRutenett(p);
     tegnHorisont(p);
     if (p.ref && p.kamH == null) tegnRefpunkt(p);
-    if (p.dem && ["horisont", "kontroll", "grunnpunkter"].includes(tilstand.kalSteg)) tegnSilhuett(p);
-    if (tilstand.kalSteg === "kontroll" && tilstand.testpunkt) tegnTestpunkt(p);
-    if (tilstand.kalSteg === "grunnpunkter" && p.kalibrert) tegnGrunnpunkter(p, grunnpunkter.liste, tilstand.skisse.plasser?.id ?? null);
-    if (tilstand.kalSteg === "kjennetegn") { tegnKjennetegn(p); tegnAvvik(p); }
-    if (tilstand.kalSteg === "horisont") tegnAvvik(p);
+    const st = tilstand.kalSteg;
+    if (st === "overlay" && p.dem && p.kalibrert) tegnHøydeoverlay(p);
+    if (p.dem && ["horisont", "overlay", "kontroll", "grunnpunkter", "tilpass"].includes(st)) tegnSilhuett(p);
+    if (st === "kontroll" && tilstand.testpunkt) tegnTestpunkt(p);
+    if (st === "grunnpunkter") tegnGrunnpunkter(p, grunnpunkter.liste.filter((gp) => p.kalibrert || grunnpunkter.harBilde(gp)), tilstand.skisse.plasser?.id ?? null);
+    if (st === "kjennetegn") { tegnKjennetegn(p); tegnAvvik(p); }
+    if (st === "tilpass" || st === "kontroll") tegnAvvik(p);
   }
   if ((tilstand.modus === "øv" || tilstand.modus === "oppsett") && p.kalibrert) {
     const v = { g, p, tilSkjerm, s: vis.s, nå: performance.now(), ramme: erPanorama() ? { ...R, bunn: Math.min(R.bunn, vis.h) } : null };
@@ -326,15 +368,27 @@ function tegn() {
   if (tilstand.boble) tegnBoble(tilstand.boble.tekst);
 }
 
+/** En (rettet) vannrett bilderad v over den synlige delen av bildet, som skjermpunkter – skrå når bildet heller. */
+function radPåSkjerm(p, v, n = 32) {
+  const R = ramme(), venstre = Math.max(R.venstre, 0), høyre = Math.min(R.høyre, vis.b);
+  return p.linje(v, (venstre - vis.ox) / vis.s, (høyre - vis.ox) / vis.s, n).map(([x, y]) => [vis.ox + x * vis.s, vis.oy + y * vis.s]);
+}
+/** En loddrett linje (konstant rettet kolonne u) fra raden v0 og ned til bunnen av bildet, som skjermpunkter. */
+function kolonnePåSkjerm(p, u, v0) {
+  return [p.fraRett(u, v0), p.fraRett(u, p.høyde)].map(([x, y]) => [vis.ox + x * vis.s, vis.oy + y * vis.s]);
+}
+function strekPunkter(pkt) { g.beginPath(); pkt.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); }
+
 function tegnHorisont(p) {
-  const y = tilSkjerm(0, p.horisontY).y, R = ramme();
+  const R = ramme(), pkt = radPåSkjerm(p, p.horisontY);
   const aktiv = tilstand.kalSteg === "horisont";
   g.strokeStyle = "#000"; g.lineWidth = aktiv ? 7 : 5;
-  g.beginPath(); g.moveTo(R.venstre, y); g.lineTo(R.høyre, y); g.stroke();
+  strekPunkter(pkt);
   g.strokeStyle = "#ffd400"; g.lineWidth = aktiv ? 3 : 2;
   g.setLineDash(aktiv ? [] : [12, 8]);
-  g.stroke(); g.setLineDash([]);
-  merkelapp(p.kamH != null ? "Horisont (flat mark på øyehøyde)" : "Horisont", Math.max(R.venstre, 0) + 10, y - 8, "left");
+  strekPunkter(pkt); g.setLineDash([]);
+  const hel = p.harHelning ? ` · helning ${komma(p.helning, 1)}°` : "";
+  merkelapp((p.kamH != null ? "Horisont (flat mark på øyehøyde)" : "Horisont") + hel, pkt[0][0] + 10, pkt[0][1] - 8, "left");
   // Panorama: markér klokka 12
   if (p.panorama) {
     const x = tilSkjerm(p.xC, 0).x;
@@ -363,11 +417,12 @@ function tegnSilhuett(p) {
   const R = ramme(), venstre = Math.max(R.venstre, 0), høyre = Math.min(R.høyre, vis.b);
   const pkt = [];
   for (let sx = venstre; sx <= høyre; sx += 3) {
-    const xi = (sx - vis.ox) / vis.s, θ = p.asimut(xi);
+    const xi = (sx - vis.ox) / vis.s, θ = p.asimut(xi); // xi er her den rettede kolonnen
     if (!p.panorama && Math.abs(θ) > 1.45) continue;
     const ε = silhuettVinkel(p, θ);
     const yb = p.horisontY - (p.type === "equirekt" ? p.f * ε : p.type === "sylinder" ? p.f * Math.tan(ε) : p.f * Math.tan(ε) / Math.cos(θ));
-    pkt.push([sx, vis.oy + yb * vis.s]);
+    const [x, y] = p.fraRett(xi, yb);
+    pkt.push([vis.ox + x * vis.s, vis.oy + y * vis.s]);
   }
   if (pkt.length < 2) return;
   const strek = () => { g.beginPath(); pkt.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); };
@@ -375,8 +430,205 @@ function tegnSilhuett(p) {
   g.strokeStyle = "#000"; g.lineWidth = 5; strek();
   g.strokeStyle = "#00d5ff"; g.lineWidth = 2.5; strek();
   const m = pkt[Math.floor(pkt.length / 2)];
-  merkelapp("Terrenglinje (høydedata)", Math.max(venstre + 10, m[0] - 80), Math.max(R.topp + 20, m[1] - 10), "left", 14);
+  if (tilstand.kalSteg === "horisont" || tilstand.kalSteg === "overlay") tegnTopper(p, venstre, høyre);
+  else merkelapp("Terrenglinje (høydedata)", Math.max(venstre + 10, m[0] - 80), Math.max(R.topp + 20, m[1] - 10), "left", 14);
 }
+
+/** Toppene i horisonten: lokale maksimum i silhuetten, med høyde over havet, avstand og navn fra Kartverket. */
+let toppBuf = null;
+const stedsnavn = new Map();
+function topperI(p) {
+  const dem = p.dem, h = p.kamerahøyde, nøkkel = `${dem.retning}|${h}|${dem.kø}|${dem.kn}|${p.xC}|${p.fovGrader}`;
+  if (toppBuf?.dem === dem && toppBuf.nøkkel === nøkkel) return toppBuf.topper;
+  // Silhuetten i 0,25°-steg over bildets bredde
+  const θa = p.omløp ? -Math.PI : Math.max(-1.45, p.asimut(0)), θb = p.omløp ? Math.PI : Math.min(1.45, p.asimut(p.bredde));
+  const N = Math.max(2, Math.round((θb - θa) / RAD * 4)), a = [];
+  for (let i = 0; i <= N; i++) a.push(silhuettVinkel(p, θa + (θb - θa) * i / N));
+  const kand = [];
+  const V = 16; // ±4°
+  for (let i = 1; i < N; i++) {
+    if (a[i] <= 0.004) continue;
+    let topp = true, lo = Infinity;
+    for (let k = Math.max(0, i - V); k <= Math.min(N, i + V); k++) { if (a[k] > a[i]) { topp = false; break; } lo = Math.min(lo, a[k]); }
+    if (topp && a[i] - lo > 0.15 * RAD) kand.push(i);
+  }
+  const topper = [];
+  for (const i of kand.sort((x, y) => a[y] - a[x]).slice(0, 8)) {
+    const θ = θa + (θb - θa) * i / N, sp = dem.silhuettPunkt(θ, h);
+    if (sp && sp.d > 150) topper.push({ θ, ...sp, ...dem.tilLatLon(sp.ø, sp.n) });
+  }
+  toppBuf = { dem, nøkkel, topper };
+  for (const t of topper) hentToppnavn(t);
+  return topper;
+}
+function hentToppnavn(t) {
+  const k = `${t.lat.toFixed(3)},${t.lon.toFixed(3)}`;
+  if (stedsnavn.has(k)) { t.navn = stedsnavn.get(k); return; }
+  stedsnavn.set(k, null);
+  const r = Math.round(Math.min(1500, Math.max(400, t.d * 0.15)));
+  fetch(`https://api.kartverket.no/stedsnavn/v1/punkt?nord=${t.lat.toFixed(5)}&ost=${t.lon.toFixed(5)}&koordsys=4258&radius=${r}&utkoordsys=4258&treffPerSide=50&side=1`)
+    .then((s) => (s.ok ? s.json() : null))
+    .then((j) => {
+      const høyder = /^(ås|fjell|topp|haug|høyde|berg|kolle|nut|tind|egg|rygg|knaus|hammar|fjellområde|utsiktspunkt)/i;
+      const n = (j?.navn ?? []).filter((x) => høyder.test(x.navneobjekttype ?? "")).sort((a, b) => a.meterFraPunkt - b.meterFraPunkt)[0];
+      const navn = n?.stedsnavn?.[0]?.skrivemåte ?? null;
+      stedsnavn.set(k, navn);
+      if (navn) { t.navn = navn; tegnPåNytt(); }
+    }).catch(() => {});
+}
+function tegnTopper(p, venstre, høyre) {
+  if (!kartoppsett.harSted) return;
+  const brukt = []; // etiketter som er tegnet (høyeste topp først), så de ikke overlapper
+  for (const t of [...topperI(p)].sort((a, b) => b.a - a.a)) {
+    const ui = p.xForVinkel(t.θ / RAD);
+    const yb = p.horisontY - (p.type === "equirekt" ? p.f * t.a : p.type === "sylinder" ? p.f * Math.tan(t.a) : p.f * Math.tan(t.a) / Math.cos(t.θ));
+    const [xi, yi] = p.fraRett(ui, yb), sx = vis.ox + xi * vis.s, sy = vis.oy + yi * vis.s;
+    if (sx < venstre || sx > høyre) continue;
+    g.fillStyle = "#00d5ff"; g.strokeStyle = "#000"; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(sx, sy - 3); g.lineTo(sx - 6, sy - 13); g.lineTo(sx + 6, sy - 13); g.closePath(); g.fill(); g.stroke();
+    const km = t.d >= 1000 ? `${komma(t.d / 1000, 1)} km` : `${Math.round(t.d / 10) * 10} m`;
+    const tekst = `${t.navn ? `${t.navn} ` : ""}${Math.round(t.h)} moh · ${km}`, b = tekst.length * 7 + 10;
+    let ly = sy - 20;
+    while (brukt.some((e) => Math.abs(e.x - sx) < (e.b + b) / 2 && Math.abs(e.y - ly) < 18)) ly -= 18;
+    brukt.push({ x: sx, y: ly, b });
+    merkelapp(tekst, sx, ly, "center", 13);
+  }
+}
+
+// ---------------------------------------------------------------- ⑦ høydeoverlay: høydekurver og avstandsbuer fra terrengdata
+let overlayBuf = null;
+function høydeoverlayData(p) {
+  const dem = p.dem, h = p.kamerahøyde;
+  const nøkkel = [p.horisontY, p.helning, h, p.fovGrader, p.xC, p.type, p.bredde, dem.retning, dem.kø, dem.kn, dem.h0].join("|");
+  if (overlayBuf?.dem === dem && overlayBuf.nøkkel === nøkkel) return overlayBuf;
+  const Nθ = 150, Nd = 170, maksD = Math.min(dem.radius * 0.95, 5000), minD = 6;
+  const θs = [], ds = [];
+  for (let i = 0; i < Nθ; i++) θs.push(p.omløp ? -Math.PI + 2 * Math.PI * i / (Nθ - 1) : Math.max(-1.45, Math.min(1.45, p.asimut(p.bredde * i / (Nθ - 1)))));
+  for (let k = 0; k < Nd; k++) ds.push(minD * (maksD / minD) ** (k / (Nd - 1)));
+  const X = new Float32Array(Nθ * Nd), Y = new Float32Array(Nθ * Nd), H = new Float32Array(Nθ * Nd), V = new Uint8Array(Nθ * Nd);
+  for (let i = 0; i < Nθ; i++) {
+    const sθ = Math.sin(θs[i]), cθ = Math.cos(θs[i]);
+    let minY = Infinity;
+    for (let k = 0; k < Nd; k++) {
+      const o = i * Nd + k, x = sθ * ds[k], z = cθ * ds[k], gy = dem.høyde(x, z);
+      const q = p.punkt(x, gy - ds[k] * ds[k] * 6.8e-8, z); // jordkrumning (med refraksjon)
+      H[o] = gy + dem.h0;
+      if (!q) continue;
+      X[o] = q.x; Y[o] = q.y;
+      V[o] = q.y < minY - 0.2 ? 1 : 0; // synlig når punktet ligger over alt som er nærmere (i bildet)
+      minY = Math.min(minY, q.y);
+    }
+  }
+  // Høydekurver (marching squares) i (retning, avstand)-rutenettet, bare der alle fire hjørner er synlige
+  const [lo, hi] = [Math.min(...H), Math.max(...H)];
+  const ekv = hi - lo > 250 ? 10 : 5;
+  const kurver = [];
+  const kant = (a, b, nivå) => { const t = (nivå - H[a]) / (H[b] - H[a]); return [X[a] + (X[b] - X[a]) * t, Y[a] + (Y[b] - Y[a]) * t]; };
+  for (let nivå = Math.ceil(lo / ekv) * ekv; nivå <= hi; nivå += ekv) {
+    for (let i = 0; i < Nθ - 1; i++) for (let k = 0; k < Nd - 1; k++) {
+      const a = i * Nd + k, b = (i + 1) * Nd + k, c = (i + 1) * Nd + k + 1, d = i * Nd + k + 1;
+      if (!(V[a] && V[b] && V[c] && V[d])) continue;
+      const s = (H[a] >= nivå) | ((H[b] >= nivå) << 1) | ((H[c] >= nivå) << 2) | ((H[d] >= nivå) << 3);
+      if (s === 0 || s === 15) continue;
+      const e = [];
+      if ((s & 1) !== ((s >> 1) & 1)) e.push(kant(a, b, nivå));
+      if (((s >> 1) & 1) !== ((s >> 2) & 1)) e.push(kant(b, c, nivå));
+      if (((s >> 2) & 1) !== ((s >> 3) & 1)) e.push(kant(c, d, nivå));
+      if (((s >> 3) & 1) !== (s & 1)) e.push(kant(d, a, nivå));
+      for (let m = 0; m + 1 < e.length; m += 2) kurver.push([e[m][0], e[m][1], e[m + 1][0], e[m + 1][1], nivå]);
+    }
+  }
+  // Avstandsbuer langs terrenget
+  const buer = [];
+  for (const D of [50, 100, 200, 300, 400, 500, 750, 1000, 1500, 2000, 3000, 4000]) {
+    if (D > maksD) break;
+    let k = 0; while (k < Nd - 2 && ds[k + 1] < D) k++;
+    const t = (D - ds[k]) / (ds[k + 1] - ds[k]), bit = [];
+    let del = [];
+    for (let i = 0; i < Nθ; i++) {
+      const a = i * Nd + k, b = a + 1;
+      if (V[a] && V[b]) del.push([X[a] + (X[b] - X[a]) * t, Y[a] + (Y[b] - Y[a]) * t]);
+      else if (del.length) { bit.push(del); del = []; }
+    }
+    if (del.length) bit.push(del);
+    buer.push({ D, bit });
+  }
+  overlayBuf = { dem, nøkkel, kurver, buer, ekv };
+  return overlayBuf;
+}
+function tegnHøydeoverlay(p) {
+  const o = høydeoverlayData(p), a = tilstand.overlayStyrke ?? 0.7;
+  g.save();
+  g.globalAlpha = a; g.lineCap = "round";
+  const tykk = o.ekv * 5;
+  for (const tykke of [false, true]) {
+    g.beginPath();
+    for (const [x1, y1, x2, y2, nivå] of o.kurver) {
+      if ((nivå % tykk === 0) !== tykke) continue;
+      const q1 = tilSkjerm(x1, y1), q2 = tilSkjerm(x2, y2);
+      g.moveTo(q1.x, q1.y); g.lineTo(q2.x, q2.y);
+    }
+    g.strokeStyle = "rgba(0,0,0,.55)"; g.lineWidth = tykke ? 3.6 : 2.4; g.stroke();
+    g.strokeStyle = tykke ? "#ff7a00" : "#ffb347"; g.lineWidth = tykke ? 2 : 1.1; g.stroke();
+  }
+  g.setLineDash([7, 5]);
+  for (const { D, bit } of o.buer) {
+    for (const del of bit) {
+      if (del.length < 2) continue;
+      g.beginPath(); del.forEach(([x, y], i) => { const q = tilSkjerm(x, y); i ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y); });
+      g.strokeStyle = "#000"; g.lineWidth = 3; g.stroke();
+      g.strokeStyle = "#fff"; g.lineWidth = 1.5; g.stroke();
+    }
+    const lengst = bit.reduce((b, d) => (d.length > (b?.length ?? 0) ? d : b), null);
+    if (lengst?.length > 4) { const m = lengst[Math.floor(lengst.length / 2)], q = tilSkjerm(m[0], m[1]); g.setLineDash([]); merkelapp(D >= 1000 ? `${komma(D / 1000, 1)} km` : `${D} m`, q.x, q.y - 4, "center", 12); g.setLineDash([7, 5]); }
+  }
+  g.setLineDash([]);
+  // Etikett på noen tykke kurver
+  let sist = -1e9;
+  for (const [x1, y1, , , nivå] of o.kurver) {
+    if (nivå % tykk !== 0) continue;
+    const q = tilSkjerm(x1, y1);
+    if (Math.abs(q.x - sist) < 160) continue;
+    sist = q.x;
+    g.globalAlpha = Math.min(1, a + 0.2);
+    merkelapp(`${nivå} moh`, q.x, q.y - 3, "center", 11);
+  }
+  g.restore();
+}
+function visOverlayStatus() {
+  const p = terreng.perspektiv, el = $("#overlay-status");
+  if (!p) return;
+  if (!p.dem) { el.textContent = "Last ned terrengdata i ④ for å se høydekurvene."; return; }
+  if (!p.kalibrert) { el.textContent = "Beregn kalibreringen i ⑤ først."; return; }
+  const o = høydeoverlayData(p);
+  el.textContent = `Høydekurver hver ${o.ekv}. m (tykk hver ${o.ekv * 5}. m). Kamerahøyde ${komma(p.kamerahøyde, 2)} m, helning ${komma(p.helning, 2)}°, `
+    + `klokka 12 = ${komma(kartoppsett.retning ?? 0, 1)}°, posisjon ${kartoppsett.lat.toFixed(6)}, ${kartoppsett.lon.toFixed(6)}.`;
+}
+$("#overlay-styrke").addEventListener("input", (e) => {
+  tilstand.overlayStyrke = +e.target.value / 100;
+  $("#overlay-styrke-verdi").textContent = `${e.target.value} %`;
+  tegnPåNytt();
+});
+$$("[data-fin]").forEach((b) => b.addEventListener("click", () => {
+  const p = terreng.perspektiv, [hva, a, c] = b.dataset.fin.split(":"), v = +a;
+  if (!p) return;
+  if (!p.kalibrert && hva !== "hel") { visHint("Beregn kalibreringen i ⑤ først", 2000); return; }
+  settTilpasset(true); // finjusteringen skal ikke overstyres av den enkle utregningen
+  if (hva === "hel") {
+    p.helning = Math.max(-15, Math.min(15, Math.round((p.helning + v) * 100) / 100));
+    p.lagre(terreng.bildeId); kjNøkkel = "";
+    visHint(`Helning ${komma(p.helning, 2)}°`, 1000);
+  }
+  else if (hva === "retn") settKartRetning((kartoppsett.retning ?? 0) + v);
+  else if (hva === "hor") { p.horisontY += v * Math.max(1, p.høyde / 1000); p.lagre(terreng.bildeId); }
+  else if (hva === "kamh") { p.kamH = Math.max(0.2, Math.round((p.kamerahøyde + v) * 100) / 100); p.kamHAuto = false; p.ref = null; p.lagre(terreng.bildeId); synkKamH(); }
+  else if (hva === "pos") {
+    if (!kartoppsett.klar) return;
+    const q = kartoppsett.fraLokal(v, +c);
+    settKartSted(q.lat, q.lon, false);
+  }
+  oppdaterKalStatus(); visOverlayStatus(); tegnPåNytt();
+}));
 
 function tegnRefpunkt(p) {
   const q = tilSkjerm(p.ref.x, p.ref.y);
@@ -396,8 +648,10 @@ function tegnRutenett(p) {
     if (forrigeY - y < 16) continue; // for tett mot horisonten – hopp over
     forrigeY = y;
     g.strokeStyle = "rgba(255,255,255,.55)";
-    g.beginPath(); g.moveTo(venstre, y); g.lineTo(høyre, y); g.stroke();
-    merkelapp(`${d} m`, høyre - 8, y - 4, "right", 14);
+    const pkt = radPåSkjerm(p, p.yForAvstand(d), 8);
+    strekPunkter(pkt);
+    const [hx, hy] = pkt[pkt.length - 1];
+    merkelapp(`${d} m`, Math.min(høyre, hx) - 8, hy - 4, "right", 14);
   }
   // Klokkeretninger (loddrette linjer – konstant retning på flat mark). Panorama: hele runden.
   const yTopp = tilSkjerm(0, p.horisontY).y;
@@ -408,6 +662,12 @@ function tegnRutenett(p) {
     if (x < venstre || x > høyre) continue;
     g.strokeStyle = kl === 12 ? "rgba(255,212,0,.8)" : "rgba(255,255,255,.45)";
     g.setLineDash([6, 6]);
+    if (p.harHelning) {
+      const pkt = kolonnePåSkjerm(p, p.xForVinkel(v), p.horisontY);
+      strekPunkter(pkt); g.setLineDash([]);
+      merkelapp(`kl. ${kl}`, pkt[0][0], pkt[0][1] - 8, "center", 14);
+      continue;
+    }
     g.beginPath(); g.moveTo(x, yTopp); g.lineTo(x, R.bunn); g.stroke();
     g.setLineDash([]);
     merkelapp(`kl. ${kl}`, x, yTopp - 8, "center", 14);
@@ -418,7 +678,7 @@ function tegnTestpunkt(p) {
   const { x, y } = tilstand.testpunkt;
   const b = p.tilBakke(x, y);
   const q = tilSkjerm(x, y);
-  if (!b) { sikte(q.x, q.y, "#ff5050"); merkelapp(y > p.horisontY ? "Bak skytteren – utenfor sektoren" : "Over horisonten", q.x + 18, q.y - 14, "left"); return; }
+  if (!b) { sikte(q.x, q.y, "#ff5050"); merkelapp(p.underHorisont(x, y) ? "Bak skytteren – utenfor sektoren" : "Over horisonten", q.x + 18, q.y - 14, "left"); return; }
   // Målskive 1 × 1,8 m, skalert etter avstand
   const m = p.skalaVed(b.sideavvik, b.avstand) * vis.s;
   const bb = 1 * m, hh = 1.8 * m;
@@ -427,7 +687,7 @@ function tegnTestpunkt(p) {
   g.fillStyle = "#000";
   g.beginPath(); g.arc(q.x, q.y - hh * 0.62, Math.max(1, bb * 0.18), 0, Math.PI * 2); g.fill();
   sikte(q.x, q.y, "#00e5ff");
-  const kl = Perspektiv.klokke(p.vinkelForX(x));
+  const kl = Perspektiv.klokke(p.vinkler(x, y).θ / RAD);
   const side = Math.round(b.sideavvik);
   if (b.på === "dekning") {
     merkelapp(`${Math.round(p.panorama ? b.r : b.avstand)} m · kl. ${kl} · ${side === 0 ? "midt" : `${Math.abs(side)} m ${side < 0 ? "venstre" : "høyre"}`}`, q.x + 18, q.y + 26, "left");
@@ -619,6 +879,7 @@ function tegnSkisse(p) {
     g.save();
     g.setTransform(s * Math.cos(ψ), -s * Math.sin(ψ), s * Math.sin(ψ), s * Math.cos(ψ),
       O.x - s * m * (Math.cos(ψ) + Math.sin(ψ)), O.y + s * m * (Math.sin(ψ) - Math.cos(ψ)));
+    g.translate(-p.dem.kø / sb.meterPerPiksel, p.dem.kn / sb.meterPerPiksel); // kamerastedet kan ligge utenfor sentrum
     g.imageSmoothingEnabled = true;
     g.globalAlpha = 0.7;
     g.drawImage(sb.lerret, 0, 0);
@@ -862,6 +1123,11 @@ lerret.addEventListener("pointermove", (ev) => {
     tegnPåNytt(); return;
   }
   if (panoDra) { const pa = tilstand.pano; pa.cx = panoDra.cx - (ev.clientX - panoDra.x) / vis.s; pa.cy = panoDra.cy - (ev.clientY - panoDra.y) / vis.s; begrensPano(); tegnPåNytt(); }
+  if (tilstand.kj.fase === "dekning-male" && tilstand.modus === "kalibrer" && tilstand.kalSteg === "kjennetegn") {
+    const r = lerret.getBoundingClientRect();
+    tilstand.pensel.peker = { x: ev.clientX - r.left, y: ev.clientY - r.top };
+    if (!drar) tegnPåNytt();
+  }
   if (drar) håndterPeker(ev, false);
   if (linjeDrar) flyttLinje(ev);
   if (panorering) panorer(ev);
@@ -877,6 +1143,7 @@ const slipp = (ev) => {
   if (zoomDra) { zoomDra = null; return; }
   if (drar && tilstand.lupe && ev.type === "pointerup") { const l = tilstand.lupe; tilstand.lupe = null; drar = false; bildepunktSatt({ x: l.bx, y: l.by }); terreng.perspektiv.lagre(terreng.bildeId); return; }
   tilstand.lupe = null;
+  if (drar && tilstand.kj.fase === "dekning-male" && tilstand.modus === "kalibrer") { drar = false; malSlutt(); return; }
   if (panoDra) { panoDra = null; return; } if (skisseDra) { skisseOpp(ev); return; } if (blikkDra) { avsluttBlikk(ev); return; } if (panorering) { avsluttPanorering(ev); return; } if (linjeDrar) { avsluttLinje(); return; } if (drar) { drar = false; terreng.perspektiv.lagre(terreng.bildeId); oppdaterKalStatus(); } };
 lerret.addEventListener("pointerup", slipp);
 lerret.addEventListener("pointercancel", slipp);
@@ -888,10 +1155,11 @@ function håndterPeker(ev, første) {
   b.y = Math.max(0, Math.min(p.høyde, b.y));
   switch (tilstand.kalSteg) {
     case "horisont":
-      p.horisontY = b.y;
+      p.horisontY = p.horisontGjennom(b.x, b.y);
+      settTilpasset(true); // manuell justering skal ikke overstyres
       break;
     case "ref":
-      if (b.y <= p.horisontY + 2) { if (første) visHint("Punktet må være under horisonten", 1800); return; }
+      if (!p.underHorisont(b.x, b.y, 2)) { if (første) visHint("Punktet må være under horisonten", 1800); return; }
       p.ref = { x: b.x, y: b.y, avstand: tilstand.refAvstand };
       p.kamH = null; p.kamHAuto = true; synkKamH(); // uten kart: kamerahøyden regnes ut fra horisonten og avstanden
       if (tilstand.refGp) { grunnpunkter.settBilde(tilstand.refGp, b.x, b.y, p); visGrunnpunktliste(); }
@@ -901,6 +1169,7 @@ function håndterPeker(ev, første) {
       break;
     case "grunnpunkter":
     case "kjennetegn": {
+      if (tilstand.kalSteg === "kjennetegn" && tilstand.kj.fase === "dekning-male") { mal(b, første, ev); return; }
       // Lupa viser hvor punktet havner mens fingeren er nede – punktet settes når du slipper
       if (tilstand.kalSteg === "kjennetegn" && !kjBildefase()) return;
       const r = lerret.getBoundingClientRect();
@@ -918,8 +1187,9 @@ function bildepunktSatt(b) {
   if (tilstand.kalSteg === "kjennetegn") { kjBildepunkt(b); return; }
   switch (tilstand.kalSteg) {
     case "grunnpunkter": {
-      if (b.y <= p.horisontY + 2) { visHint("Trykk på foten av gjenstanden (under horisonten)", 1800); return; }
+      if (!p.underHorisont(b.x, b.y, 2)) { visHint("Trykk på foten av gjenstanden (under horisonten)", 1800); return; }
       const pl = tilstand.skisse.plasser;
+      settTilpasset(false);
       if (pl?.hvor === "bilde") {
         grunnpunkter.settBilde(pl.id, b.x, b.y, p);
         visHint(`«${grunnpunkter.finn(pl.id)?.navn}» plassert i bildet`, 1800);
@@ -974,7 +1244,7 @@ function pek(b) {
   if (!p?.kalibrert) return;
   const nå = performance.now();
   tilstand.hånd = { bx: b.x, by: b.y, t0: nå, ned: null };
-  const vinkel = p.asimut(b.x);
+  const vinkel = p.vinkler(b.x, b.y).θ;
   const bakke = p.tilBakke(b.x, b.y);
   buss.send({ type: "så_i_lendet", vinkel: +vinkel.toFixed(4), ...(bakke ? { avstand: Math.round(p.panorama ? bakke.r : bakke.avstand) } : {}) });
   // Foreslå grunnpunktene nærmest der vi pekte
@@ -1109,11 +1379,15 @@ function visHint(tekst, ms = 0) {
 }
 function settHint() {
   const h = {
-    horisont: "Dra for å flytte den gule horisontlinja · blå linje = terrenget fra høydedata",
+    horisont: "Blå linje = horisonten fra høydedataene, med toppene · dra eller bruk ▲ ▼ ◀ ▶ til den passer med bildet",
     ref: "Trykk på et punkt med kjent avstand",
     kontroll: "Trykk i bildet for å kontrollere avstand",
     grunnpunkter: "Velg et grunnpunkt i lista og trykk på foten av det i bildet – eller skriv navn og trykk for et nytt",
-    kart: tilstand.kart.plasserGp ? `Trykk i kartet der «${grunnpunkter.finn(tilstand.kart.plasserGp)?.navn}» ligger` : kartoppsett.harSted ? "Trykk i kartet for nytt grunnpunkt · dra 📷, pila og punktene" : "Trykk i kartet der bildet er tatt (eller skriv inn GPS-posisjon)",
+    kart: kartoppsett.harSted ? "Trykk i kartet eller dra 📷 for å flytte egen posisjon" : "Trykk i kartet der du står (eller skriv inn GPS-posisjon)",
+    kartpunkter: tilstand.kart.plasserGp ? `Trykk i kartet der «${grunnpunkter.finn(tilstand.kart.plasserGp)?.navn}» ligger` : "Velg et punkt i lista – eller skriv navn og trykk i kartet for et punkt bare i kartet",
+    sektor: "Trykk på en rute i kartet for å ta med eller fjerne skog og bygninger der",
+    tilpass: "Trykk «Beregn og tilpass» – strekene viser avviket for hvert punkt",
+    overlay: "Juster til høydekurvene følger terrenget i bildet",
   };
   const sct = tilstand.sc.tegner;
   if (tilstand.modus === "oppsett" && sct) {
@@ -1185,12 +1459,20 @@ function oppdaterSceneknapper() {
 }
 function settKalSteg(steg) {
   if (steg === "kontroll" && !terreng.perspektiv.kalibrert) { visHint("Velg kamerahøyde og plasser grunnpunkter i bildet først", 2600); steg = "grunnpunkter"; }
-  if (steg !== "kart") tilstand.kart.plasserGp = null;
+  if (steg !== "kartpunkter") tilstand.kart.plasserGp = null;
   if (steg !== "kjennetegn") tilstand.kj = { id: null, fase: null, hjørne: 0, del: "fot" };
-  if (steg === "kart") tilstand.zoom = { z: 1, cx: null, cy: null };
+  if (KARTSTEG.includes(steg)) tilstand.zoom = { z: 1, cx: null, cy: null };
+  tilstand.kart.velgSted = false;
   tilstand.kalSteg = steg;
   if (steg === "kjennetegn") visKjennetegn();
-  if (steg === "horisont") { $("#tp-fov-valg").hidden = terreng.perspektiv?.type !== "pinhole"; visTilpasning(); }
+  // Tilpasningen (beregn, avvik per punkt) vises både i ⑤ Beregn og ⑨ Kontroll
+  const tpPlass = steg === "tilpass" ? "#tp-plass-beregn" : steg === "kontroll" ? "#tp-plass-kontroll" : null;
+  if (tpPlass) $(tpPlass).append($("#tp-blokk"));
+  $("#tp-blokk").hidden = !tpPlass;
+  if (tpPlass) { $("#tp-fov-valg").hidden = terreng.perspektiv?.type === "equirekt"; visTilpasning(); }
+  if (steg === "kartpunkter") { visKartGpListe(); velgNesteKartpunkt(); }
+  if (steg === "sektor") { if (!kartoppsett.harSted) visHint("Sett egen posisjon (①) først", 2500); sikreSektorruter(); visSektor(); }
+  if (steg === "overlay") visOverlayStatus();
   oppdaterSceneknapper();
   $$("[data-steg]").forEach((b) => b.classList.toggle("valgt", b.dataset.steg === steg));
   $$("[data-stegpanel]").forEach((p) => p.classList.toggle("aktiv", p.dataset.stegpanel === steg));
@@ -1200,6 +1482,14 @@ function settKalSteg(steg) {
   oppdaterKart();
   settHint();
   tegnPåNytt();
+}
+const KARTSTEG = ["kart", "kartpunkter", "sektor"];
+/** ③: velg det første punktet som er merket i bildet, men ikke plassert i kartet. */
+function velgNesteKartpunkt() {
+  if (!kartoppsett.harSted) return;
+  const gp = grunnpunkter.liste.find((q) => grunnpunkter.harBilde(q) && !grunnpunkter.harKart(q));
+  tilstand.kart.plasserGp = gp?.id ?? null;
+  visKartGpListe(); settHint();
 }
 function oppdaterFaner() {
   const harBilde = !!terreng.bilde;
@@ -1327,6 +1617,7 @@ $("#ref-pluss").addEventListener("click", () => settRefAvstand(tilstand.refAvsta
 
 function flyttHorisont(dy) {
   const p = terreng.perspektiv; if (!p) return;
+  settTilpasset(true);
   p.horisontY = Math.max(0, Math.min(p.høyde, p.horisontY + dy / vis.s));
   p.lagre(terreng.bildeId); oppdaterKalStatus(); tegnPåNytt();
 }
@@ -1714,7 +2005,7 @@ function visGrunnpunktliste() {
       b.title = hvor === "bilde" ? "Plasser i bildet" : "Plasser i skissen";
       return b;
     };
-    const iKartKnapp = knapp("🌍", () => { tilstand.kart.plasserGp = gp.id; tilstand.skisse.plasser = null; if (tilstand.skisse.på) settSkisse(false); settKalSteg("kart"); }, "liten");
+    const iKartKnapp = knapp("🌍", () => { tilstand.skisse.plasser = null; if (tilstand.skisse.på) settSkisse(false); settKalSteg("kartpunkter"); tilstand.kart.plasserGp = gp.id; visKartGpListe(); settHint(); }, "liten");
     iKartKnapp.title = "Plasser i kartet";
     li.append(navn, plasser("bilde"), plasser("skisse"), iKartKnapp,
       knapp("Slett", () => { grunnpunkter.fjern(gp.id); if (pl?.id === gp.id) tilstand.skisse.plasser = null; visGrunnpunktliste(); visGrunnpunktvalg(); tegnPåNytt(); }, "liten"));
@@ -1786,7 +2077,7 @@ function nyttGrunnpunktHer() {
   const navn = felt.value.trim();
   if (!pt) return;
   if (!navn) { felt.focus(); visHint("Skriv navnet på det du pekte på", 1800); return; }
-  if (pt.y <= p.horisontY + 2) { visHint("Du pekte over horisonten – pek på foten av gjenstanden", 2200); return; }
+  if (!p.underHorisont(pt.x, pt.y, 2)) { visHint("Du pekte over horisonten – pek på foten av gjenstanden", 2200); return; }
   const gp = grunnpunkter.leggTil(navn, pt.x, pt.y, p);
   felt.value = "";
   visGrunnpunktliste(); visGrunnpunktvalg();
@@ -1809,6 +2100,7 @@ $("#se-rundt").addEventListener("click", () => {
 // dem i bildet) → ③ Horisont (beregnet, kan justeres) → ④ Kontroll.
 const KAMH = [["Liggende", 0.4], ["Stående", 1.6], ["Stilling", 3], ["Høyt", 10]];
 const komma = (v, d = 1) => v.toFixed(d).replace(".", ",");
+const DEM_MAKS_FLYTT = 250; // m: så langt kan egen posisjon flyttes før terrengdataene må lastes ned på nytt
 const avstandM = (a, b) => Math.hypot((a.lon - b.lon) * 111320 * Math.cos(a.lat * Math.PI / 180), (a.lat - b.lat) * 110540);
 
 for (const [navn, v] of KAMH) {
@@ -1837,11 +2129,13 @@ $("#kamh-minus").addEventListener("click", () => { const h = terreng.perspektiv.
 $("#kamh-pluss").addEventListener("click", () => { const h = terreng.perspektiv.kamerahøyde ?? 1.6; settKamH(h + (h < 3 ? 0.1 : 0.5)); });
 
 /** Grunnpunktene som ligger både i kartet og i bildet, og kalibreringen de gir (uten å endre noe). */
+const erTilpasset = () => { try { return localStorage.getItem(`mgoy.tilpasset.${terreng.bildeId}`) === "1"; } catch { return false; } };
+function settTilpasset(v) { try { if (v) localStorage.setItem(`mgoy.tilpasset.${terreng.bildeId}`, "1"); else localStorage.removeItem(`mgoy.tilpasset.${terreng.bildeId}`); } catch {} }
 function kalGrunnlag() {
   const p = terreng.perspektiv;
   const pk = grunnpunkter.liste.filter((gp) => grunnpunkter.harKart(gp) && grunnpunkter.harBilde(gp)).map((gp) => {
     const q = kartoppsett.tilLokal(gp.lat, gp.lon);
-    return { navn: gp.navn, x: q.x, z: q.z, v: gp.v * p.høyde };
+    return { navn: gp.navn, x: q.x, z: q.z, v: p.tilRett(gp.u * p.bredde, gp.v * p.høyde)[1] };
   });
   return { pk, r: horisontFraPunkter(p, pk, { kamH: p.kamHAuto ? null : p.kamH, dem: p.dem }) };
 }
@@ -1864,9 +2158,11 @@ function kalTekst(r, pk) {
   };
 }
 /** Regn ut horisonten (og kamerahøyden hvis den ikke er valgt) fra grunnpunkter som er plassert i både kart og bilde. */
-function autoKalibrer({ melding = false } = {}) {
+function autoKalibrer({ melding = false, alltid = false } = {}) {
   const p = terreng.perspektiv;
   if (!p || !kartoppsett.klar) return null;
+  // Etter «Beregn og tilpass» eller finjustering i ⑦ skal ikke den enkle utregningen overstyre resultatet
+  if (!alltid && !melding && erTilpasset()) return null;
   const { r } = kalGrunnlag();
   if (r.feil) { if (melding) visHint(r.feil, 3200); visGpKalStatus(); return null; }
   p.horisontY = r.yH;
@@ -1927,8 +2223,8 @@ $("#beregn-horisont").addEventListener("click", () => {
   // Kamerahøyden kan bare bestemmes når punktene ligger på ulik avstand (ellers bytter den bare plass med horisonten)
   const avst = punkter.map((q) => kartoppsett.peiling(q.lat, q.lon).avstand).filter((d) => d > 1);
   const avstSpredning = avst.length ? Math.max(...avst) / Math.min(...avst) : 1;
-  const kamHFri = (p.kamHAuto || p.kamH == null) && (avstSpredning >= 1.6 || (p.kamH == null && !p.ref));
-  const frie = { retning: $("#tp-retning").checked, kamH: kamHFri, fov: $("#tp-fov").checked };
+  const kamHFri = $("#tp-kamh").checked && (avstSpredning >= 1.6 || (p.kamH == null && !p.ref));
+  const frie = { retning: $("#tp-retning").checked, kamH: kamHFri, fov: $("#tp-fov").checked, posisjon: $("#tp-pos").checked, helning: $("#tp-hel").checked };
   let r = tilpass({ p, oppsett: kartoppsett, dem: p.dem, punkter, linjer, frie });
   // Synsfeltet kan bare bestemmes når punktene er spredt utover bildet
   if (!r.feil && r.fri.fov && r.spredning.side < 0.35) r = { ...tilpass({ p, oppsett: kartoppsett, dem: p.dem, punkter, linjer, frie: { ...frie, fov: false } }), fovLåst: true };
@@ -1945,7 +2241,7 @@ $("#beregn-horisont").addEventListener("click", () => {
   const verst = [...r.detaljer].sort((a, b) => b.feil - a.feil)[0];
   // Nok gode punkter? Hver fri størrelse (horisont, retning, kamerahøyde, synsfelt) trenger et punkt, pluss ett til kontroll.
   const grense = Math.max(25, 3 * r.median), gode = r.detaljer.filter((d) => d.feil <= grense).length;
-  const trengs = 2 + r.fri.retning + r.fri.kamH + r.fri.fov;
+  const trengs = 2 + r.fri.retning + r.fri.kamH + r.fri.fov + 2 * r.fri.pos;
   if (r.median <= MAKS_MEDIAN_PX && gode < trengs) {
     st.className = "status adv";
     st.textContent = `For få punkter som stemmer (${gode} av ${r.detaljer.length}, trenger ${trengs}) – ingenting er endret. `
@@ -1963,16 +2259,25 @@ $("#beregn-horisont").addEventListener("click", () => {
     visTilpasning();
     return;
   }
+  const flyttet = r.fri.pos ? Math.hypot(r.pos.ø, r.pos.n) : 0;
+  if (flyttet > 0.3) {
+    const lat = kartoppsett.lat + r.pos.n / 111320, lon = kartoppsett.lon + r.pos.ø / (111320 * Math.cos(kartoppsett.lat * RAD));
+    settKartSted(lat, lon, false);
+  }
   if (r.fri.retning) settKartRetning(r.retning);
   p.horisontY = r.yH;
+  p.helning = r.fri.hel ? r.helning : p.helning;
   if (r.fri.kamH) { p.kamH = r.kamH; p.kamHAuto = true; p.ref = null; }
   if (r.fri.fov) p.fovGrader = r.fov;
   p.lagre(terreng.bildeId);
+  settTilpasset(true);
   kjNøkkel = "";
   synkKamH(); synkKalKontroller(); oppdaterKalStatus(); visGpKalStatus(); oppdaterFaner(); tegnPåNytt();
   const råd = [];
   if (r.n + r.linjer < 4) råd.push("legg inn flere punkter");
-  if (!r.fri.kamH && (p.kamHAuto || p.kamH == null)) råd.push("kamerahøyden ble ikke justert – ta med punkter både nært og langt unna");
+  if (!r.fri.kamH && $("#tp-kamh").checked) råd.push("kamerahøyden ble ikke justert – ta med punkter både nært og langt unna");
+  if ($("#tp-pos").checked && !r.fri.pos) råd.push("egen posisjon ble ikke justert – det trengs minst 5 punkter");
+  if ($("#tp-hel").checked && !r.fri.hel) råd.push("helningen ble ikke justert – det trengs minst 3 punkter");
   if (r.spredning.side < 0.35) råd.push("retningen er usikker – ta med punkter ut mot venstre og høyre kant");
   if (r.fovLåst) råd.push("synsfeltet ble ikke justert fordi punktene ligger for samlet");
   const dårlige = r.detaljer.filter((d) => d.feil > Math.max(25, 3 * r.median));
@@ -1980,7 +2285,7 @@ $("#beregn-horisont").addEventListener("click", () => {
   st.className = `status ${r.median <= 12 && !dårlige.length ? "ok" : "adv"}`;
   st.textContent = `Tilpasset etter ${r.n} punkt${r.n === 1 ? "" : "er"}${r.linjer ? ` og ${r.linjer} linje${r.linjer === 1 ? "" : "r"}` : ""}: `
     + `medianavvik ${komma(r.median, 1)} px${r.fri.retning ? `, klokka 12 = ${Math.round(r.retning)}°` : ""}, kamerahøyde ${komma(r.kamH, 1)} m`
-    + (r.fri.fov ? `, synsfelt ${Math.round(r.fov)}°` : "") + (råd.length ? `. Tips: ${råd.join("; ")}.` : ".");
+    + (r.fri.fov ? `, synsfelt ${komma(r.fov, 1)}°` : "") + (r.fri.hel ? `, helning ${komma(r.helning, 1)}°` : "") + (flyttet > 0.3 ? `, egen posisjon flyttet ${komma(flyttet, 1)} m` : "") + (råd.length ? `. Tips: ${råd.join("; ")}.` : ".");
   visTilpasning();
   visHint("Bildet er tilpasset kartet", 2000);
 });
@@ -2061,7 +2366,7 @@ function kjSlutt() {
   const e = kjAktiv();
   tilstand.kj = { id: null, fase: null, hjørne: 0, del: "fot" };
   if (e && kjennetegn.type(e.id) === "linje" && !e.bilde.length && !e.kart.length) kjennetegn.fjern(e.id);
-  else if (e && kjennetegn.type(e.id) === "dekning" && e.poly.length < 3) kjennetegn.fjern(e.id);
+  else if (e && kjennetegn.type(e.id) === "dekning" && (e.malt ? maskeFor(e, terreng.perspektiv)?.tom !== false : e.poly.length < 3)) kjennetegn.fjern(e.id);
   else if (e && kjennetegn.type(e.id) === "bygg" && !e.kart.length) kjennetegn.fjern(e.id);
   else kjennetegn.lagre();
   oppdaterSceneknapper(); oppdaterKart(); visKjennetegn(); settHint(); tegnPåNytt();
@@ -2076,13 +2381,33 @@ $("#kj-nytt-bygg").addEventListener("click", () => {
   if (!kartoppsett.harSted) { visHint("Sett kamerastedet i kartet (①) først – byggets hjørner trykkes i kartet", 2800); return; }
   kjStart(kjennetegn.nyttBygg(kjNavn(`Bygg ${kjennetegn.bygg.length + 1}`), "tre").id, "bygg-kart");
 });
-$("#kj-ny-dekning").addEventListener("click", () => kjStart(kjennetegn.nyDekning(kjNavn(`Dekning ${kjennetegn.dekninger.length + 1}`), "tre").id, "dekning-bilde"));
+for (const [id, t] of Object.entries(DEKNINGSTYPER)) { const o = document.createElement("option"); o.value = id; o.textContent = t.navn; $("#kj-type").append(o); }
+$("#kj-mal").addEventListener("click", () => {
+  const type = $("#kj-type").value, t = DEKNINGSTYPER[type], p = terreng.perspektiv;
+  if (!p) return;
+  const nr = kjennetegn.dekninger.filter((d) => d.type === type).length + 1;
+  const d = kjennetegn.nyDekning(kjNavn(`${t.navn.split(" /")[0]} ${nr}`), t.materiale, type, true);
+  nyMaske(d, p);
+  tilstand.pensel.angre = [];
+  kjStart(d.id, "dekning-male");
+});
+$("#kj-ny-dekning").addEventListener("click", () => {
+  const type = $("#kj-type").value, t = DEKNINGSTYPER[type];
+  const nr = kjennetegn.dekninger.filter((d) => d.type === type).length + 1;
+  kjStart(kjennetegn.nyDekning(kjNavn(`${t.navn.split(" /")[0]} ${nr}`), t.materiale, type).id, "dekning-bilde");
+});
 $("#kj-angre").addEventListener("click", () => {
   const e = kjAktiv(), f = tilstand.kj.fase, k = tilstand.kj;
   if (!e) return;
   if (f === "linje-bilde") e.bilde.pop();
   else if (f === "linje-kart" || f === "bygg-kart") e.kart.pop();
   else if (f === "dekning-bilde") e.poly.pop();
+  else if (f === "dekning-male") {
+    const m = maskeFor(e, terreng.perspektiv), forrige = tilstand.pensel.angre.pop();
+    if (!m || !forrige) { visHint("Ingenting å angre", 1200); return; }
+    m.lerret.getContext("2d").putImageData(forrige, 0, 0);
+    lagreMaske(e, m);
+  }
   else if (f === "bygg-bilde" || f === "bygg-tak") {
     const siste = k.hist?.pop();
     if (!siste) return;
@@ -2107,6 +2432,7 @@ $("#kj-ferdig").addEventListener("click", () => {
   if (f === "linje-kart") { if (e.kart.length < 2) { visHint("Trykk minst to punkter langs linja i kartet", 2200); return; } kjSlutt(); return; }
   if (f === "bygg-kart") { if (e.kart.length < 2) { visHint("Trykk minst to hjørner i kartet", 2200); return; } kjStart(e.id, "bygg-bilde"); return; }
   if (f === "dekning-bilde" && e.poly.length < 3) { visHint("Omrisset trenger minst tre punkter", 2200); return; }
+  if (f === "dekning-male" && maskeFor(e, terreng.perspektiv)?.tom !== false) { visHint("Mal over vegetasjonen i bildet først (dra med fingeren eller musa)", 2400); return; }
   kjSlutt();
 });
 $("#kj-avbryt").addEventListener("click", () => kjSlutt());
@@ -2139,6 +2465,66 @@ function kjBildepunkt(b) {
   else if (f === "bygg-tak") { e.tak.push(q); k.hist.push({ tak: true }); }
   kjennetegn.lagre(); visKjennetegn(); settHint(); tegnPåNytt();
 }
+// ---------------------------------------------------------------- pensel og spray (malt dekning)
+/** Et penselstrøk i masken (b = bildepunkt). Størrelsen er i skjermpiksler, så zoom gir finere strøk. */
+function mal(b, første) {
+  const e = kjAktiv(), p = terreng.perspektiv;
+  if (!e?.malt || !p) return;
+  const m = maskeFor(e, p);
+  if (!m) return;
+  const c = m.lerret.getContext("2d"), pe = tilstand.pensel;
+  const r = Math.max(0.6, pe.str / 2 / vis.s / m.s); // maskepiksler
+  const x = b.x / m.s, y = b.y / m.s;
+  if (første) {
+    pe.angre.push(c.getImageData(0, 0, m.b, m.h));
+    if (pe.angre.length > 8) pe.angre.shift();
+    pe.sist = null;
+  }
+  const farge = DEKNINGSTYPER[e.type]?.farge ?? "#36c3ff";
+  c.fillStyle = c.strokeStyle = farge;
+  if (pe.verktøy === "spray") {
+    // Spredte prikker innenfor penselen – glissen dekning med hull. Langs strøket med jevn tetthet.
+    const pr = Math.max(0.6, r * 0.07), n = Math.min(300, Math.ceil(r * r / 40 + 3));
+    const [x0, y0] = pe.sist ?? [x, y], L = Math.hypot(x - x0, y - y0), k = pe.sist ? Math.max(1, Math.ceil(L / (r * 0.5))) : 1;
+    for (let j = 1; j <= k; j++) {
+      const cx = x0 + (x - x0) * j / k, cy = y0 + (y - y0) * j / k;
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * 2 * Math.PI, rr = r * Math.sqrt(Math.random());
+        c.beginPath(); c.arc(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, pr * (0.6 + Math.random() * 0.8), 0, 2 * Math.PI); c.fill();
+      }
+    }
+  } else {
+    c.globalCompositeOperation = pe.verktøy === "visk" ? "destination-out" : "source-over";
+    c.lineWidth = 2 * r; c.lineCap = "round"; c.lineJoin = "round";
+    c.beginPath();
+    if (pe.sist) { c.moveTo(pe.sist[0], pe.sist[1]); c.lineTo(x, y); c.stroke(); }
+    else { c.arc(x, y, r, 0, 2 * Math.PI); c.fill(); }
+    c.globalCompositeOperation = "source-over";
+  }
+  pe.sist = [x, y];
+  tegnPåNytt();
+}
+/** Strøket er ferdig: lagre masken og bygg dekningen på nytt (sikt, kuler, lag i bildet). */
+function malSlutt() {
+  const e = kjAktiv(), p = terreng.perspektiv, pe = tilstand.pensel;
+  pe.sist = null;
+  const m = e?.malt && p ? maskeFor(e, p) : null;
+  if (!m) return;
+  lagreMaske(e, m);
+  kjennetegn.lagre(); visKjennetegn(); tegnPåNytt();
+}
+function synkPensel() {
+  const pe = tilstand.pensel;
+  document.querySelectorAll("[data-verktøy]").forEach((b) => b.classList.toggle("valgt", b.dataset.verktøy === pe.verktøy));
+  $("#pensel-str").value = pe.str;
+  $("#pensel-str-verdi").textContent = pe.str + " px";
+}
+document.querySelectorAll("[data-verktøy]").forEach((b) => b.addEventListener("click", () => { tilstand.pensel.verktøy = b.dataset.verktøy; synkPensel(); }));
+$("#pensel-str").addEventListener("input", (ev) => { tilstand.pensel.str = +ev.target.value; synkPensel(); tegnPåNytt(); });
+lerret.addEventListener("pointerleave", () => { if (tilstand.pensel.peker) { tilstand.pensel.peker = null; tegnPåNytt(); } });
+// En lagret maske er lastet fra IndexedDB: bygg dekningene på nytt
+vedMaskeLastet(() => { kjennetegn.versjon++; tegnPåNytt(); });
+
 function kjHint() {
   const e = kjAktiv(), k = tilstand.kj;
   if (!e || !k.fase) return "Lag en linje, et bygg eller en dekning med knappene i panelet";
@@ -2151,6 +2537,8 @@ function kjHint() {
       : `«${e.navn}», hjørne ${k.hjørne + 1}: trykk toppen av veggen (takfoten) rett over foten`;
     case "bygg-tak": return `«${e.navn}»: skråtak? Trykk langs takets omriss (gavl og møne) fra venstre mot høyre – så «Ferdig». Flatt tak: «Flatt tak»`;
     case "dekning-bilde": return `«${e.navn}»: trykk rundt omrisset av det som dekker – så «Ferdig»`;
+    case "dekning-male": return `«${e.navn}»: mal over det i bildet (dra). Mal helt ned til der det står på bakken – avstanden måles der. `
+      + "Spray gir glissen dekning med hull. Zoom med to fingre / musehjulet. Så «Ferdig»";
   }
   return "";
 }
@@ -2166,6 +2554,8 @@ function visKjennetegn() {
     $("#kj-hopp").hidden = k.fase !== "bygg-bilde" && k.fase !== "bygg-tak";
     $("#kj-hopp").textContent = k.fase === "bygg-tak" ? "Flatt tak" : "Hopp over";
   }
+  $("#kj-pensel").hidden = !(e && k.fase === "dekning-male");
+  synkPensel();
   const alle = [...kjennetegn.linjer.map((x) => ["linje", x]), ...kjennetegn.bygg.map((x) => ["bygg", x]), ...kjennetegn.dekninger.map((x) => ["dekning", x])];
   if (!alle.length) { const li = document.createElement("li"); li.className = "tom"; li.textContent = "Ingen linjer, bygg eller dekninger ennå."; ol.append(li); return; }
   for (const [type, x] of alle) {
@@ -2176,7 +2566,7 @@ function visKjennetegn() {
     else if (type === "bygg") {
       const m = kjennetegn.merkedeHjørner(x, p), h = byggHøyde(kjennetegn, x, p, lokal), t = takHøyde(kjennetegn, x, p, lokal, h.h);
       info.textContent = ` · ${x.kart.length} hjørner · ${m.filter((q) => q.fot).length} i bildet · vegg ${komma(h.h, 1)} m${h.oppgitt ? "" : h.målt ? " (målt)" : " (antatt)"}${t ? ` + tak ${komma(t, 1)} m` : ""}`;
-    } else info.textContent = ` · ${x.poly.length} punkter`;
+    } else info.textContent = ` · ${DEKNINGSTYPER[x.type]?.navn.split(" /")[0].toLowerCase() ?? "dekning"} · ${x.malt ? "malt" : `${x.poly.length} punkter`}`;
     navn.append(info);
     li.append(navn);
     if (type !== "linje") {
@@ -2204,7 +2594,17 @@ function visKjennetegn() {
       li.append(knapp("🌍", () => { x.kart = []; kjStart(x.id, "linje-kart"); }, "liten"));
       li.lastChild.title = "Tegn linja i kartet på nytt";
     }
-    if (type === "dekning") { li.append(knapp("✏", () => { x.poly = []; kjStart(x.id, "dekning-bilde"); }, "liten")); li.lastChild.title = "Tegn omrisset på nytt"; }
+    if (type === "dekning") {
+      const inn = document.createElement("select");
+      inn.className = "liten-valg"; inn.title = "Innsyn – hvor mye man ser gjennom";
+      for (const v of [0, 10, 25, 35, 50, 60, 75, 90]) { const o = document.createElement("option"); o.value = v; o.textContent = `innsyn ${v} %`; inn.append(o); }
+      inn.value = String(Math.round((x.innsyn ?? 0) * 100));
+      if (!inn.value) inn.value = "0";
+      inn.addEventListener("change", () => { x.innsyn = +inn.value / 100; kjennetegn.lagre(); tegnPåNytt(); });
+      li.append(inn);
+    }
+    if (type === "dekning" && x.malt) { li.append(knapp("🖌", () => { tilstand.pensel.angre = []; kjStart(x.id, "dekning-male"); }, "liten")); li.lastChild.title = "Mal mer (eller visk ut)"; }
+    else if (type === "dekning") { li.append(knapp("✏", () => { x.poly = []; kjStart(x.id, "dekning-bilde"); }, "liten")); li.lastChild.title = "Tegn omrisset på nytt"; }
     li.append(knapp("🗑", () => { if (k.id === x.id) tilstand.kj = { id: null, fase: null, hjørne: 0, del: "fot" }; kjennetegn.fjern(x.id); oppdaterKart(); visKjennetegn(); settHint(); tegnPåNytt(); }, "liten"));
     li.lastChild.title = "Slett";
     ol.append(li);
@@ -2260,6 +2660,13 @@ function tegnKjennetegn(p) {
     if (første) { const a = tilSkjerm(...(første.topp ?? første.fot)); merkelapp(b.navn, a.x + 8, a.y - 10, "left", 14); }
   }
   for (const d of kjennetegn.dekninger) {
+    if (d.malt) {
+      const m = maskeFor(d, p), aktiv = d.id === k.id;
+      if (!m) continue;
+      g.save(); g.globalAlpha = aktiv ? 0.55 : 0.4; tegnMaske(g, m); g.restore();
+      if (m.midt && !aktiv) { const q = tilSkjerm(...m.midt); merkelapp(d.navn, q.x, q.y, "center", 14); }
+      continue;
+    }
     const aktiv = d.id === k.id, pk = d.poly.map(([u, v]) => S(u, v));
     if (pk.length >= 3) {
       g.fillStyle = "rgba(54,195,255,.18)";
@@ -2268,6 +2675,12 @@ function tegnKjennetegn(p) {
     strek(pk, kjFarge.dekning, aktiv ? 3 : 2, null, !aktiv);
     pk.forEach((q) => prikk(q, kjFarge.dekning, aktiv ? 4.5 : 3));
     if (pk.length) merkelapp(d.navn, pk[0].x + 8, pk[0].y - 10, "left", 14);
+  }
+  // Penselen: en ring som viser størrelsen
+  const pe = tilstand.pensel;
+  if (k.fase === "dekning-male" && pe.peker) {
+    g.lineWidth = 3; g.strokeStyle = "#000"; g.beginPath(); g.arc(pe.peker.x, pe.peker.y, pe.str / 2, 0, Math.PI * 2); g.stroke();
+    g.lineWidth = 1.5; g.strokeStyle = pe.verktøy === "visk" ? "#ff5050" : "#fff"; g.setLineDash(pe.verktøy === "spray" ? [3, 4] : []); g.stroke(); g.setLineDash([]);
   }
   // Byggets dekning (fasaden) slik den brukes
   for (const d of p.dekninger ?? []) {
@@ -2298,10 +2711,9 @@ function tegnLupe(l) {
   g.strokeStyle = "#fff"; g.lineWidth = 2; g.stroke();
   g.strokeStyle = "#ff0"; g.lineWidth = 2; g.beginPath(); g.arc(l.sx, l.sy, 6, 0, Math.PI * 2); g.stroke();
 }
-$("#gp-til-kart").addEventListener("click", () => settKalSteg("kart"));
 $("#gp-manuell").addEventListener("click", () => settKalSteg("ref"));
-$("#retn-venstre").addEventListener("click", () => settKartRetning((kartoppsett.retning ?? 0) + 0.5));
-$("#retn-høyre").addEventListener("click", () => settKartRetning((kartoppsett.retning ?? 0) - 0.5));
+$("#retn-venstre").addEventListener("click", () => { settTilpasset(true); settKartRetning((kartoppsett.retning ?? 0) + 0.5); });
+$("#retn-høyre").addEventListener("click", () => { settTilpasset(true); settKartRetning((kartoppsett.retning ?? 0) - 0.5); });
 $("#vis-silhuett").addEventListener("change", (e) => { tilstand.visSilhuett = e.target.checked; tegnPåNytt(); });
 function synkHorisontKontroller() {
   $("#retn-seksjon").hidden = !kartoppsett.klar;
@@ -2331,19 +2743,27 @@ function visKartGpListe() {
 }
 
 // ---------------------------------------------------------------- terrengdata (høyde, skog, bygninger)
+let terrengKobling = 0;
 function kobleTerreng() {
   const p = terreng.perspektiv; if (!p) return;
   p.dem = null;
-  const d = Terrengmodell.hent(terreng.bildeId);
-  if (d && kartoppsett.harSted && avstandM(d, kartoppsett) < 30) { p.dem = d; d.settRetning(kartoppsett.retning ?? 0); }
+  const id = terreng.bildeId, n = ++terrengKobling;
   synkTerrengKontroller(); synkHorisontKontroller();
+  // Terrengdata ligger i IndexedDB (kan være flere MB) – hentes i bakgrunnen
+  Terrengmodell.hent(id).then((d) => {
+    if (n !== terrengKobling || terreng.bildeId !== id || terreng.perspektiv !== p || p.dem) return;
+    if (d && kartoppsett.harSted && avstandM(d, kartoppsett) < DEM_MAKS_FLYTT) { p.dem = d; d.settKamera(kartoppsett.lat, kartoppsett.lon); d.settRetning(kartoppsett.retning ?? 0); }
+    if (!p.dem) return;
+    kjNøkkel = ""; silhuettBuf = null;
+    synkTerrengKontroller(); synkHorisontKontroller(); oppdaterKalStatus(); if (tilstand.kalSteg === "overlay") visOverlayStatus(); tegnPåNytt();
+  });
 }
 function terrengTekst(d) {
   const [lo, hi] = d.høydespenn, n = d.antall, km = (m) => komma(m / 1000, 1);
   const kilde = d.kilde?.høyde === "kartverket" ? "Kartverket" : d.kilde?.høyde === "terrarium" ? "Terrarium (grovere)" : null;
   let t = `Høydedata ±${km(d.radius)} km rundt kamerastedet${kilde ? ` fra ${kilde}` : ""} (${Math.round(lo)} til ${Math.round(hi)} m i forhold til deg)`;
-  const r = km(Math.min(d.radius, HINDRING_RADIUS));
-  if (n.bygg || n.skog) t += `. ${n.bygg} bygninger og ${n.skog} skogflater innenfor ${r} km`;
+  const r = d.kilde?.fliser ? `${d.kilde.fliser.length} valgte ruter` : `${km(Math.min(d.radius, HINDRING_RADIUS))} km`;
+  if (n.bygg || n.skog) t += `. ${n.bygg} bygninger og ${n.skog} skog-/krattflater innenfor ${r}`;
   else if (d.kilde?.hindringerFeil) t += ". Skog og bygninger: serverne (OpenStreetMap/Overpass) svarte ikke – trykk «Hent skog og bygninger» for å prøve igjen";
   else if (d.kilde?.hentet && !n.bygg && !n.skog) t += ". Ingen skog/bygninger registrert";
   return t + ".";
@@ -2365,13 +2785,20 @@ async function lastTerreng() {
   const id = terreng.bildeId, st = $("#terreng-status"), kn = $("#terreng-last");
   tilstand.terrengLaster = true; kn.disabled = true;
   try {
+    // Høyde for et stort område (valgt avstand, så åser og fjell i horisonten kommer med); skog og bygninger for
+    // valgte ruter. Rutenettet har ca. 800 × 800 punkter: 10 km gir 25 m mellom punktene.
+    const s = sektorData();
+    const radius = Math.min(20000, Math.max(+$("#terreng-radius").value || 10000, s.rekkevidde * 1.5, 3000)), celle = Math.max(15, Math.ceil(radius / 400));
+    if (!s.valgt) { s.ruter = ruterISektor(s.rekkevidde); lagreSektor(); }
     const dem = await hentTerreng(kartoppsett.lat, kartoppsett.lon, {
-      medHindringer: $("#terreng-hindringer").checked,
+      radius, celle, fliser: [...s.ruter].map(ruteEnu),
+      medSkog: $("#terreng-skog").checked, medBygg: $("#terreng-bygg").checked,
       framdrift: (t) => { st.textContent = t; },
     });
+    dem.settKamera(kartoppsett.lat, kartoppsett.lon);
     if (terreng.bildeId !== id) return; // et annet bilde er valgt underveis
     dem.settRetning(kartoppsett.retning ?? 0);
-    if (!dem.lagre(id)) visHint("Terrenget ble ikke lagret (nettleserens lagringsplass er full) – det lastes på nytt neste gang", 3500);
+    dem.lagre(id).then((ok) => { if (!ok) visHint("Terrenget ble ikke lagret (nettleserens lagringsplass er full) – det lastes på nytt neste gang", 3500); });
     terreng.perspektiv.dem = dem;
     silhuettBuf = null;
   } catch (e) {
@@ -2386,6 +2813,101 @@ async function lastTerreng() {
   tegnPåNytt();
 }
 $("#terreng-last").addEventListener("click", lastTerreng);
+
+// ---------------------------------------------------------------- ④ ildsektor og kartruter
+// Ildsektoren er det bildet dekker (fra egen posisjon, i retning klokka 12 ± halve synsfeltet) ut til valgt rekkevidde.
+// Området deles i ruter på 500 × 500 m (øst/nord fra egen posisjon). Skog og bygninger hentes bare for valgte ruter.
+const RUTE = 500, SEKTOR_NØKKEL = "mgoy.sektor";
+function sektorData() {
+  const id = terreng.bildeId;
+  if (tilstand.sektor?.id !== id) {
+    let d = null; try { d = JSON.parse(localStorage.getItem(`${SEKTOR_NØKKEL}.${id}`)); } catch {}
+    tilstand.sektor = { id, rekkevidde: d?.rekkevidde ?? 1500, ruter: new Set(d?.ruter ?? []), valgt: !!d };
+  }
+  return tilstand.sektor;
+}
+function lagreSektor() {
+  const s = sektorData(); s.valgt = true;
+  try { localStorage.setItem(`${SEKTOR_NØKKEL}.${s.id}`, JSON.stringify({ rekkevidde: s.rekkevidde, ruter: [...s.ruter] })); } catch {}
+}
+const tilEnuKart = (lat, lon) => [(lon - kartoppsett.lon) * 111320 * Math.cos(kartoppsett.lat * RAD), (lat - kartoppsett.lat) * 111320];
+const fraEnuKart = (ø, n) => [kartoppsett.lat + n / 111320, kartoppsett.lon + ø / (111320 * Math.cos(kartoppsett.lat * RAD))];
+function iSektor(ø, n, rekkevidde) {
+  const d = Math.hypot(ø, n);
+  if (d > rekkevidde) return false;
+  const fov = terreng.perspektiv?.fovGrader ?? 60;
+  if (d < 1 || fov >= 359) return true;
+  let v = Math.atan2(ø, n) / RAD - (kartoppsett.retning ?? 0);
+  v -= 360 * Math.round(v / 360);
+  return Math.abs(v) <= fov / 2 + 1;
+}
+const ruteEnu = (nøkkel) => { const [i, j] = nøkkel.split(",").map(Number); return [i * RUTE, j * RUTE, (i + 1) * RUTE, (j + 1) * RUTE]; };
+/** Rutene som ildsektoren berører (og ruta du ligger i). */
+function ruterISektor(rekkevidde) {
+  const ut = new Set(), k = Math.ceil(rekkevidde / RUTE);
+  for (let i = -k; i < k; i++) for (let j = -k; j < k; j++) {
+    let inne = false;
+    for (let a = 0; a <= 6 && !inne; a++) for (let b = 0; b <= 6 && !inne; b++) inne = iSektor((i + a / 6) * RUTE, (j + b / 6) * RUTE, rekkevidde);
+    if (inne) ut.add(`${i},${j}`);
+  }
+  for (const [ø, n] of [[0, 0], [-150, -150], [150, -150], [-150, 150], [150, 150]]) ut.add(`${Math.floor(ø / RUTE)},${Math.floor(n / RUTE)}`);
+  return ut;
+}
+function sikreSektorruter() {
+  if (!kartoppsett.harSted) return;
+  const s = sektorData();
+  if (!s.valgt) s.ruter = ruterISektor(s.rekkevidde);
+  tilstand.sektorZoom = true;
+}
+function visSektor() {
+  const s = sektorData(), km = (m) => (m >= 1000 ? `${komma(m / 1000, 1)} km` : `${m} m`);
+  $("#sektor-rekkevidde").value = s.rekkevidde;
+  $("#sektor-rekkevidde-verdi").textContent = km(s.rekkevidde);
+  const fov = terreng.perspektiv?.fovGrader ?? 0;
+  $("#sektor-info").textContent = !kartoppsett.harSted ? "Sett egen posisjon (①) først."
+    : `Sektor: ${fov >= 359 ? "hele runden" : `${Math.round(fov)}° rundt klokka 12 (${Math.round(kartoppsett.retning ?? 0)}°)`} ut til ${km(s.rekkevidde)}. `
+      + `${s.ruter.size} rute${s.ruter.size === 1 ? "" : "r"} valgt (${komma(s.ruter.size * RUTE * RUTE / 1e6, 2)} km²). `
+      + (s.ruter.size > 80 ? "Mange ruter: skog og bygninger kan ta lang tid å hente (særlig i byer) – fjern ruter du ikke trenger. " : "")
+      + "Peker sektoren feil vei, plasser flere punkter i ③.";
+  tegnKart();
+}
+function tegnSektorKart() {
+  const s = sektorData(), former = [];
+  if (kartoppsett.harSted) {
+    const fov = terreng.perspektiv?.fovGrader ?? 60, ψ = kartoppsett.retning ?? 0, kant = [];
+    if (fov < 359) {
+      kant.push([kartoppsett.lat, kartoppsett.lon]);
+      for (let g = ψ - fov / 2; g <= ψ + fov / 2 + 1e-6; g += Math.max(1, fov / 60)) kant.push(fraEnuKart(Math.sin(g * RAD) * s.rekkevidde, Math.cos(g * RAD) * s.rekkevidde));
+    } else for (let g = 0; g < 360; g += 5) kant.push(fraEnuKart(Math.sin(g * RAD) * s.rekkevidde, Math.cos(g * RAD) * s.rekkevidde));
+    const k = Math.ceil(s.rekkevidde / RUTE) + 1;
+    for (let i = -k; i < k; i++) for (let j = -k; j < k; j++) {
+      const n = `${i},${j}`, valgt = s.ruter.has(n);
+      if (!valgt && Math.hypot((i + 0.5) * RUTE, (j + 0.5) * RUTE) > s.rekkevidde + RUTE) continue;
+      const [ø0, n0, ø1, n1] = ruteEnu(n);
+      former.push({ enkel: true, punkter: [fraEnuKart(ø0, n0), fraEnuKart(ø1, n0), fraEnuKart(ø1, n1), fraEnuKart(ø0, n1)],
+        farge: valgt ? "#1f6fd1" : "#666", fyll: valgt ? 0.16 : 0, vekt: valgt ? 1.5 : 0.8, stiplet: !valgt });
+    }
+    former.push({ enkel: true, punkter: kant, farge: "#c8a000", fyllfarge: "#ffd400", fyll: 0.14, vekt: 2.5 });
+  }
+  kartVisning.tegn(kartoppsett, kartpunkter(), terreng.perspektiv.fovGrader, former, { låst: true });
+  if (tilstand.sektorZoom && kartVisning.kart && kartoppsett.harSted) {
+    tilstand.sektorZoom = false;
+    const r = s.rekkevidde * 1.05, [a, b] = fraEnuKart(-r, -r), [c, d] = fraEnuKart(r, r);
+    kartVisning.kart.fitBounds([[a, b], [c, d]], { padding: [10, 10] });
+  }
+}
+function byttSektorrute(lat, lon) {
+  const s = sektorData(), [ø, n] = tilEnuKart(lat, lon), k = `${Math.floor(ø / RUTE)},${Math.floor(n / RUTE)}`;
+  if (s.ruter.has(k)) s.ruter.delete(k); else s.ruter.add(k);
+  lagreSektor(); visSektor();
+}
+$("#sektor-rekkevidde").addEventListener("input", (e) => {
+  const s = sektorData();
+  s.rekkevidde = +e.target.value; s.ruter = ruterISektor(s.rekkevidde);
+  lagreSektor(); visSektor();
+});
+$("#sektor-alle").addEventListener("click", () => { const s = sektorData(); s.ruter = ruterISektor(s.rekkevidde); lagreSektor(); visSektor(); });
+$("#sektor-ingen").addEventListener("click", () => { const s = sektorData(); s.ruter.clear(); lagreSektor(); visSektor(); });
 $("#terreng-hindringer-igjen").addEventListener("click", async () => {
   const p = terreng.perspektiv, id = terreng.bildeId, st = $("#terreng-status"), kn = $("#terreng-hindringer-igjen");
   if (!p?.dem || tilstand.terrengLaster) return;
@@ -2393,7 +2915,7 @@ $("#terreng-hindringer-igjen").addEventListener("click", async () => {
   try {
     const ny = await hentHindringerTil(p.dem, (t) => { st.textContent = t; });
     if (terreng.bildeId !== id) return;
-    if (!ny.lagre(id)) visHint("Terrenget ble ikke lagret (nettleserens lagringsplass er full)", 3500);
+    ny.lagre(id).then((ok) => { if (!ok) visHint("Terrenget ble ikke lagret (nettleserens lagringsplass er full)", 3500); });
     p.dem = ny; silhuettBuf = null;
   } catch (e) {
     console.error(e);
@@ -2515,10 +3037,13 @@ const kartVisning = new KartVisning($("#kart"), {
   trykk(lat, lon) {
     if (tilstand.modus === "oppsett") { scenarioKartTrykk(lat, lon); return; }
     if (tilstand.kalSteg === "kjennetegn") { kjKartpunkt(lat, lon); return; }
-    if (tilstand.kart.velgSted || !kartoppsett.harSted) { settKartSted(lat, lon); return; }
+    if (tilstand.kalSteg === "kart" || tilstand.kart.velgSted || !kartoppsett.harSted) { settKartSted(lat, lon); return; }
+    if (tilstand.kalSteg === "sektor") { byttSektorrute(lat, lon); return; }
     const pl = tilstand.kart.plasserGp && grunnpunkter.finn(tilstand.kart.plasserGp);
     if (pl) { // et eksisterende grunnpunkt (fra bildet) plasseres i kartet
+      settTilpasset(false);
       grunnpunkter.settKart(pl.id, lat, lon, kartoppsett);
+      if (tilstand.kalSteg === "kartpunkter") { setTimeout(velgNesteKartpunkt, 0); }
       tilstand.kart.plasserGp = null;
       visHint(`«${pl.navn}» plassert i kartet (${Math.round(kartoppsett.peiling(lat, lon).avstand)} m)`, 2200);
       etterGrunnpunktEndring(); autoKalibrer();
@@ -2537,7 +3062,7 @@ const kartVisning = new KartVisning($("#kart"), {
     if (underveis) { $("#kart-retning-verdi").textContent = `${Math.round(grader)}°`; return; }
     settKartRetning(grader);
   },
-  flyttPunkt(id, lat, lon) { if (tilstand.modus === "oppsett") return; grunnpunkter.settKart(id, lat, lon, kartoppsett); etterGrunnpunktEndring(); autoKalibrer(); },
+  flyttPunkt(id, lat, lon) { if (tilstand.modus === "oppsett") return; settTilpasset(false); grunnpunkter.settKart(id, lat, lon, kartoppsett); etterGrunnpunktEndring(); autoKalibrer(); },
   velgPunkt(id) {
     const gp = grunnpunkter.finn(id); if (!gp) return;
     const q = grunnpunkter.harKart(gp) ? gp : null;
@@ -2564,8 +3089,8 @@ function settKartSted(lat, lon, fly = true) {
   kartoppsett.lagre();
   grunnpunkter.oppdaterFraKart(kartoppsett);
   const dem = terreng.perspektiv?.dem;
-  if (dem && avstandM(dem, { lat, lon }) > 30) { terreng.perspektiv.dem = null; Terrengmodell.slett(terreng.bildeId); } // terrengdata for et annet sted
-  else dem?.settRetning(kartoppsett.retning);
+  if (dem && avstandM(dem, { lat, lon }) > DEM_MAKS_FLYTT) { terreng.perspektiv.dem = null; Terrengmodell.slett(terreng.bildeId); } // terrengdata for et annet sted
+  else if (dem) { dem.settKamera(lat, lon); dem.settRetning(kartoppsett.retning); silhuettBuf = null; kjNøkkel = ""; }
   synkKartKontroller(); synkTerrengKontroller(); synkHorisontKontroller();
   if (fly) kartVisning.flyTil(lat, lon);
   etterGrunnpunktEndring(); autoKalibrer();
@@ -2594,7 +3119,7 @@ function synkKartKontroller() {
     : `${iKart} grunnpunkt${iKart === 1 ? "" : "er"} i kartet.` + (terreng.info?.gps ? " Posisjonen er hentet fra bildet." : "");
 }
 const kartAktivt = () => !!terreng.bilde && (
-  (tilstand.modus === "kalibrer" && (tilstand.kalSteg === "kart" || (tilstand.kalSteg === "kjennetegn" && /-kart$/.test(tilstand.kj.fase ?? ""))))
+  (tilstand.modus === "kalibrer" && (KARTSTEG.includes(tilstand.kalSteg) || (tilstand.kalSteg === "kjennetegn" && /-kart$/.test(tilstand.kj.fase ?? ""))))
   || (tilstand.modus === "oppsett" && tilstand.sc.kart && kartoppsett.klar));
 function oppdaterKart() {
   const på = kartAktivt();
@@ -2620,6 +3145,7 @@ function kartpunkter() {
 }
 function tegnKart() {
   if (!kartAktivt()) return;
+  if (tilstand.modus === "kalibrer" && tilstand.kalSteg === "sektor") { tegnSektorKart(); return; }
   const former = [
     ...kjennetegn.linjer.map((l) => ({ navn: l.navn, punkter: l.kart, lukket: false, farge: "#e0661b", aktiv: l.id === tilstand.kj.id })),
     ...kjennetegn.bygg.map((b) => ({ navn: b.navn, punkter: b.kart, lukket: true, farge: "#8c3b2e", aktiv: b.id === tilstand.kj.id })),
@@ -2666,7 +3192,7 @@ $("#kart-retning-gp").addEventListener("click", () => {
   let sx = 0, sy = 0, n = 0;
   for (const gp of grunnpunkter.liste) {
     if (!grunnpunkter.harKart(gp) || !grunnpunkter.harBilde(gp)) continue;
-    const ψ = (kartoppsett.peiling(gp.lat, gp.lon).grader - p.vinkelForX(gp.u * p.bredde)) * RAD;
+    const ψ = (kartoppsett.peiling(gp.lat, gp.lon).grader - p.vinkler(gp.u * p.bredde, gp.v * p.høyde).θ / RAD) * RAD;
     sx += Math.sin(ψ); sy += Math.cos(ψ); n++;
   }
   if (!n) { visHint("Trenger minst ett grunnpunkt som er plassert både i kartet og i bildet (📷 under ②)", 3200); return; }
@@ -3013,6 +3539,23 @@ for (const [id, navn] of [["vanlig", "Vanlig"], ["aktiv", "🎯 Aktiv skytter"]]
   $("#skyttermodus").append(b);
 }
 settSkyttermodus((() => { try { return localStorage.getItem(SKYTTERMODUS_NØKKEL); } catch { return null; } })() === "aktiv" ? "aktiv" : "vanlig");
+
+// Underlaget: tørt, normalt eller vått (styrer støv, farge og klumper i nedslagene)
+const FUKT_NØKKEL = "mgoy.fuktighet";
+function settFukt(f) {
+  if (!FUKTIGHET[f]) f = "normal";
+  settFuktighet(f);
+  velg("#fuktighet", f);
+  try { localStorage.setItem(FUKT_NØKKEL, f); } catch {}
+  $("#fuktighet-info").textContent = FUKTIGHET[f].info;
+}
+for (const [id, F] of Object.entries(FUKTIGHET)) {
+  const b = knapp(F.navn, () => settFukt(id));
+  b.dataset.v = id;
+  $("#fuktighet").append(b);
+}
+settFukt((() => { try { return localStorage.getItem(FUKT_NØKKEL); } catch { return null; } })());
+forvarmPartikler();
 
 $("#logg-eksport").addEventListener("click", () => {
   const blob = new Blob([eksporter(buss)], { type: "application/json" });

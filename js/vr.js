@@ -31,6 +31,7 @@ uniform mat3 uRot;
 uniform int uType;        // 0 hullkamera, 1 sylinder, 2 equirektangulaert
 uniform vec2 uStr;        // bildets bredde og hoyde (piksler)
 uniform vec3 uProj;       // xC, horisontY, f
+uniform float uHel;       // helning (rad), + = horisonten stiger mot hoyre i bildet
 uniform int uOmlop;
 uniform vec4 uOv;         // overleggets utsnitt i bildet: x0, y0, bredde, hoyde
 uniform float uOvPa;
@@ -51,6 +52,15 @@ void main() {
   } else {
     x = uProj.x + uProj.z * atan(d.x, d.z);
     y = uType == 1 ? uProj.y - uProj.z * d.y / max(l, 0.001) : uProj.y - uProj.z * atan(d.y, l);
+  }
+  // Helning: fra rettede koordinater til bildet (som Perspektiv.fraRett)
+  if (uHel != 0.0) {
+    if (uType == 0) {
+      float du = x - uProj.x, dv = y - uProj.y, c = cos(uHel), s = sin(uHel);
+      x = uProj.x + du * c + dv * s; y = uProj.y - du * s + dv * c;
+    } else {
+      y -= uProj.z * tan(uHel) * sin((x - uProj.x) / uProj.z);
+    }
   }
   float u = x / uStr.x, v = y / uStr.y;
   // Teksturderiverte uten hopp der u går rundt (ellers blir sommen bak en strek i laveste mipmapniva)
@@ -129,7 +139,7 @@ export class VR {
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
     this.prog = prog;
     this.u = {};
-    for (const n of ["uBilde", "uOverlegg", "uInvP", "uRot", "uType", "uStr", "uProj", "uOmlop", "uOv", "uOvPa", "uPeker", "uPekerPa"]) this.u[n] = gl.getUniformLocation(prog, n);
+    for (const n of ["uBilde", "uOverlegg", "uInvP", "uRot", "uType", "uStr", "uProj", "uHel", "uOmlop", "uOv", "uOvPa", "uPeker", "uPekerPa"]) this.u[n] = gl.getUniformLocation(prog, n);
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); // én trekant over hele flaten
@@ -177,11 +187,11 @@ export class VR {
     const p = this.terreng.perspektiv, l = Math.hypot(d[0], d[2]);
     if (!p.panorama) {
       if (d[2] <= 0.001) return null;
-      return { x: p.xC + p.f * d[0] / d[2], y: p.horisontY - p.f * d[1] / d[2] };
+      return p.bildeFraRett(p.xC + p.f * d[0] / d[2], p.horisontY - p.f * d[1] / d[2]);
     }
     const x = p.xC + p.f * Math.atan2(d[0], d[2]);
     const y = p.type === "sylinder" ? p.horisontY - p.f * d[1] / Math.max(l, 1e-3) : p.horisontY - p.f * Math.atan2(d[1], l);
-    return { x, y };
+    return p.bildeFraRett(x, y);
   }
 
   /** Tegn overlegget (sporlys, fiender, ...) for et utsnitt sentrert på [yaw, pitch]. */
@@ -227,6 +237,7 @@ export class VR {
     gl.uniform1i(this.u.uType, p.type === "pinhole" ? 0 : p.type === "sylinder" ? 1 : 2);
     gl.uniform2f(this.u.uStr, p.bredde, p.høyde);
     gl.uniform3f(this.u.uProj, p.xC, p.horisontY, p.f);
+    gl.uniform1f(this.u.uHel, (p.helning || 0) * Math.PI / 180);
     gl.uniform1i(this.u.uOmlop, p.omløp ? 1 : 0);
     const o = this.ovUtsnitt;
     gl.uniform1f(this.u.uOvPa, o ? 1 : 0);

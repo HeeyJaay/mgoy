@@ -44,11 +44,13 @@ I Øv starter **🥽 VR** VR-modus. Uten VR-briller heter knappen **🥽 360°**
 | `js/skytter.js` | Simulert skytter: svarer, legger våpenet og skyter salver på kommando |
 | `js/ballistikk.js` | Kulebane for 7,62 mm (luftmotstand + tyngde), elevasjonsløser |
 | `js/vapen.js` | Salver, sporlys (hvert 3. skudd), rikosjetter, MG-pipe og munningsflamme; kuler stopper i dekning og vegger |
-| `js/nedslag.js` | Nedslag regnet fra kulebanen: innfallsvinkel og retning styrer sprutet, materialer (gress, jord, grus, snø, vann, tre, mur, betong, metall, glass, vegetasjon …), støv med vind, gnister, varige skademerker i vegger |
-| `js/kjennetegn.js` | Kalibrer ③: linjer (trelinje/vei i bilde og kart), bygg (hjørner i kartet, fot og topp i bildet) og dekning (omriss i bildet med materiale) |
+| `js/nedslag.js` | Nedslag regnet fra kulebanen: innfallsvinkel og retning styrer sprutet, materialer (gress, jord, grus, snø, vann, myr, tre, mur, betong, metall, glass, busker/trær …), farge fra bildet, fuktighet (tørt/normalt/vått), korn og klumper som spretter, dråpesøyler, blader og flis, støv med vind, gnister, varige skademerker i vegger |
+| `js/partikler.js` | Tegner nedslagenes partikler med WebGL (støvskyer som flipbøker med lys og skygge, laget i appen; streker, blader, dråper, gnister) og kopierer dem inn i scenen; 2D som reserve |
+| `js/lager.js` | Lager i IndexedDB for store data: terrengdata og malte masker (localStorage rommer bare ca. 5 MB) |
+| `js/kjennetegn.js` | Kalibrer ⑧: linjer (trelinje/vei i bilde og kart), bygg (hjørner i kartet, fot og topp i bildet) og dekning/vegetasjon (omriss i bildet med materiale og innsyn) |
 | `js/tilpasning.js` | «Tilpass til kartet»: retning, horisont, kamerahøyde (og synsfelt) tilpasset grunnpunkter, byggehjørner og linjer |
 | `js/kjoretoy.js` | Fiendtlige kjøretøy (lett / pansret): kjører en rute, stopper, setter av soldater, tar skade |
-| `js/grunnpunkter.js` | Grunnpunkter per terrengbilde, plassert i bildet, i skissen (kart ovenfra) og/eller i kartet (GPS); editor under Kalibrer ①/②, målangivelse fra grunnpunkt i Øv |
+| `js/grunnpunkter.js` | Grunnpunkter per terrengbilde, plassert i bildet, i skissen (kart ovenfra) og/eller i kartet (GPS); editor under Kalibrer ②/③, målangivelse fra grunnpunkt i Øv |
 | `js/kalibrering.js` | Regner ut horisont (og kamerahøyde) fra grunnpunkter som ligger både i kartet og i bildet |
 | `js/terrengdata.js` | Terrengmodell: høydedata (Kartverket DTM, ellers Terrarium), skog og bygninger (OpenStreetMap), terrenglinje/silhuett, relieffskisse |
 | `js/granater.js` | 84 mm-ammunisjon til Carl Gustaf: typer, virkning og effekter (eksplosjon, røykteppe, lysgranat) |
@@ -110,7 +112,7 @@ y = yH + f · atan(h / r)              (360°)
 ```
 
 Linjer med lik avstand er fortsatt vannrette og klokkeretninger loddrette. `xC` (klokka 12) velges i
-Kalibrer ③. 360°-panorama går rundt sideveis («Se rundt», ◀ ▶). Skyting og fiender foregår i sektoren foran.
+Kalibrer ⑥. 360°-panorama går rundt sideveis («Se rundt», ◀ ▶). Skyting og fiender foregår i sektoren foran.
 
 ### Sy panorama av flere bilder (`js/panorama.js`)
 
@@ -122,34 +124,42 @@ lysstyrken jevnes ut → sylinderpanorama med myke overganger. Resultatet får k
 fra bildene. «Lagre panoramaet» gir en JPEG med GPano/MGOY-XMP, så synsfelt, horisont, GPS og kompass gjenkjennes
 når fila lastes opp igjen.
 
-### Kart og GPS
+### Kalibreringsflyten (Kalibrer ①–⑨)
 
-Under Kalibrer ① settes kamerastedet (fra bildets EXIF-GPS, innskrevet, trykk i kartet eller «Min posisjon»)
-og kompassretningen til klokka 12 (fra bildet, glidebryter, pila i kartet eller «Rett inn etter grunnpunkter i
-bildet»). Grunnpunkter trykket inn i kartet får retning og avstand fra kamerastedet og plasseres i bildet ut
-fra det. Avstandene kan også brukes som kjent avstand (uten kart: «Uten kart: kjent avstand» under ②).
-
-### Kalibreringsflyten (Kalibrer ①–⑤)
-
-1. **Kart / GPS** – kamerasted, retning til klokka 12, *kamerahøyde over bakken* (liggende / stående / stilling / egen verdi,
-   eller «Auto»), grunnpunkter i kartet og nedlasting av terrengdata.
-2. **Grunnpunkter** – velg et grunnpunkt i lista (📷) og trykk på foten av det i bildet; lag nye grunnpunkter fra det du ser
-   og plasser dem i kartet med 🌍. Så snart et grunnpunkt ligger i både kart og bilde, regnes horisonten ut.
-3. **Linjer og bygg** – *linje*: tegn en trelinje, vei eller åkerkant i bildet og den samme i kartet. *Bygg*: trykk hjørnene
-   i kartet, så foten og toppen av veggen ved hvert hjørne i bildet; bygget blir et hinder for kuler og siktelinjer og en
-   dekning i bildet. *Dekning*: tegn omrisset av noe som skjuler det bak (hus, vegg, busker) og velg materiale. Fiender,
-   sporlys og nedslag bak en dekning skjules, og treff i den gir nedslag og skademerker etter materialet.
-   Zoom med 🔍, musehjulet eller to fingre; lupa viser hvor punktet havner, og det settes når du slipper.
-4. **Horisont** – den gule linja er den beregnede horisonten (kan dras/justeres); den blå linja er terrenget fra høydedata.
-   ◀ ▶ dreier retningen sideveis så terrenglinja passer med bildet. **🧮 Tilpass til kartet** justerer horisont og
-   kamerahøyde (og om ønsket retningen og synsfeltet) så grunnpunktene, byggehjørnene og linjene i kartet havner der de
-   er merket i bildet (robust minste kvadrat), og viser snittavviket i piksler og det verste punktet.
-5. **Kontroll** – trykk i bildet for avstand og retning.
+1. **Posisjon** – egen posisjon (fra bildets EXIF-GPS, innskrevet, trykk i kartet, dra 📷 eller «Min posisjon») og
+   *kameraets høyde over bakken* (liggende / stående / stilling / egen verdi, eller «Auto»).
+2. **Punkter i bildet** – skriv navn og trykk på foten av tydelige punkter (hushjørner, veikryss, steiner, enkelttrær),
+   både nært og langt unna og ut mot begge sider. «Uten kart: kjent avstand» er alternativet uten kart.
+3. **Punkter i kartet** – punktene som mangler i kartet velges etter tur; trykk der de ligger. Retningen til klokka 12
+   (glidebryter, pila i kartet eller «Rett inn etter punktene»). Punkter kan også lages bare i kartet.
+4. **Ildsektor og terreng** – sektoren er bildets synsfelt rundt klokka 12 ut til valgt rekkevidde (gult i kartet). Området
+   deles i ruter på 500 × 500 m; rutene i sektoren velges automatisk og kan slås av og på ved å trykke i kartet. Høydedata
+   hentes for et større område (5–20 km, standard 10 km, for åser og fjell i horisonten), skog/kratt og bygninger bare for valgte ruter
+   (`hentTerreng(…, {fliser, medSkog, medBygg})`).
+5. **Beregn** – «Beregn og tilpass» finner retning, kameraets objektiv (synsfelt), kamerahøyde, *helning* (bildet tatt litt
+   skrått, minst 3 punkter) og om ønsket egen posisjon
+   (GPS-feil, minst 5 punkter) som gjør at punktene, byggehjørnene og linjene i kartet (med terrenghøyde og
+   jordkrumning) havner der de er merket i bildet. Robust minste kvadrat (Cauchy) med Nelder–Mead; posisjonen har en
+   myk grense (σ ≈ 15 m). Tilpasningen brukes bare når nok punkter stemmer, og den enkle horisontutregningen fra
+   grunnpunktene overstyrer den ikke senere (`mgoy.tilpasset.<bilde>`).
+6. **Horisont** – den blå linja er horisonten sett fra egen posisjon, regnet ut fra høydedataene, med toppene merket
+   (høyde over havet, avstand og navn fra Kartverkets stedsnavn-API). Flytt opp/ned, drei sideveis og juster helningen (↺ ↻) til den passer.
+7. **Høydeoverlay** – høydekurver (5 eller 10 m ekvidistanse) og avstandsbuer langs terrenget tegnes over bildet, bare
+   der terrenget er synlig fra egen posisjon. Finjuster retning, horisont, helning, kamerahøyde og egen posisjon (2 m) til
+   kurvene følger terrenget i bildet.
+8. **Tegn** – *bygg* (hjørner i kartet, fot og topp i bildet, eventuelt skråtak), *vegetasjon og dekning* (skog, busker/
+   kratt, høyt gress, hus/vegg, stein/voll, gjerde/nett, kjøretøy) med materiale og *innsyn* – det bak skimtes gjennom, og
+   kuler går ofte gjennom vegetasjon og gjerder – og *linjer* (trelinje, vei) i bilde og kart for sikrere tilpasning.
+   Vegetasjon kan **males** som i et tegneprogram: 🖌 pensel, 💨 spray (glissen dekning med hull) og 🧽 viskelær, med
+   størrelse i skjermpiksler (zoom inn for finere strøk) og angre. Masken lagres som PNG i IndexedDB; avstanden til et
+   malt punkt er der malingen under det møter bakken, så flere busker på ulik avstand kan males i samme lag.
+9. **Kontroll** – avvik per punkt (ta bort feil punkter og beregn på nytt), trykk i bildet for avstand og retning.
+   Deretter **Neste: oppsett**.
 
 ### Oppsett
 
-Etter kalibreringen, før øvingen: **Min plass**, **våpen**, **skytter** (vanlig eller *Aktiv skytter*) og **fiender og
-scenario**. Hver gruppe har navn, type (infanteri, MG-lag, skarpskytter, lett eller pansret kjøretøy), antall, tid etter
+Etter kalibreringen, før øvingen: **Min plass**, **våpen**, **skytter** (vanlig eller *Aktiv skytter*), **underlag**
+(tørt, normalt eller vått – styrer støvet i nedslagene) og **fiender og scenario**. Hver gruppe har navn, type (infanteri, MG-lag, skarpskytter, lett eller pansret kjøretøy), antall, tid etter
 start og startlinje (dras i bildet eller i kartet ovenfra). En *rute* trykkes punkt for punkt; uten rute rykker gruppa rett
 mot deg. Kjøretøy setter av soldater når de stopper. I Øv starter **▶ Start scenario** gruppene etter tur, eller en gruppe
 sendes straks med knappen sin.
@@ -168,16 +178,36 @@ velges *h* slik at anslagene stemmer best med hverandre (minst to punkter på ul
 Geonorge, samplet til et 15 m rutenett, ±3 km). Utenfor Norge, eller hvis Kartverket ikke svarer, brukes AWS Terrain
 Tiles (Terrarium). Bygninger og skog (±1,5 km) hentes fra OpenStreetMap via Overpass. Flere Overpass-servere spørres
 samtidig, og den første som svarer brukes. Svarer ingen, kan du prøve igjen med «Hent skog og bygninger» uten å laste
-ned høydene på nytt. Dataene lagres per bilde i `localStorage` og brukes til:
+ned høydene på nytt. Vann og myr hentes samtidig, så nedslag der får sprut og dråpesøyler (last ned terrenget på nytt
+for å få dem med i et eldre oppsett). Dataene lagres per bilde i `localStorage` og brukes til:
 
 - synsstråler mot terrenget (`Perspektiv.tilBakke`), så avstander i bakker og dalsøkk blir riktige. Strålen følges
   helt til den treffer terrenget (utenfor modellen fortsetter kanthøyden, og svaret merkes som et grovt anslag), og
-  aldri flat mark når det finnes terrengdata. I ④ Kontroll vises også høydeforskjellen til punktet,
+  aldri flat mark når det finnes terrengdata. I ⑨ Kontroll vises også høydeforskjellen til punktet,
 - kulebaner som slår ned i terrenget og stoppes av hus og skog (`simuler(…, {bakke})`), og skyting mot mål i høyden,
 - fienders føtter på terrengets høyde,
-- terrenglinja i Kalibrer ③ og relieffet i skissen.
+- horisonten med topper i Kalibrer ⑥, høydeoverlayet i ⑦ og relieffet i skissen.
 
 Bare koordinatene til kamerastedet sendes til tjenestene, og først når du trykker på knappen. Skog regnes som 15 m høy og hus som 7 m hvis høyde mangler.
+
+### Nedslag
+
+Nedslaget regnes ut fra kulebanen (treffvinkel og retning), underlaget og kulas energi:
+
+- **Farge fra bildet:** fargen i bildet der kula treffer, blandes inn i jorda, støvet og bladene, så nedslaget får samme
+  farge og lysstyrke som underlaget. Langt unna blandes alt mot disen over horisonten.
+- **Støv:** skyer som blåses ut, folder seg og løser seg opp («flipbøker» med 16 bilder i 8 varianter, laget med
+  støyfunksjoner på skjermkortet når appen starter), med lys fra sola og skygge under. Det første støvet går opp som en
+  søyle, resten driver med vinden.
+- **Underlaget** (Oppsett): *tørt* gir mye lyst støv og et lavt slør som henger i opptil 6 s, *vått* gir mørke klumper og
+  nesten ikke støv.
+- **Utkast:** mange små korn og få store, klumper i jord og myr, grus og stein spretter én gang før de blir liggende.
+- **Vann og myr** (fra OpenStreetMap, ellers fargen i bildet): dråpesøyler (høyere jo brattere treffet er), sprut
+  framover, en krone, dis og ringer. Myr gir mørk sprut og torvklumper.
+- **Busker og trær:** blader som daler og flagrer med vinden, bark- og treflis.
+
+Partiklene tegnes med WebGL (`js/partikler.js`) og legges inn i scenen lag for lag, så dekning i bildet fortsatt skjuler
+nedslag bak den. Uten WebGL tegnes en enklere 2D-utgave.
 
 ### Min plass (Oppsett)
 

@@ -15,8 +15,8 @@ const C = 25; // px: over dette teller feilen gradvis mindre (robust)
  * p = Perspektiv, oppsett = Kartoppsett (lat, lon, retning), dem = Terrengmodell|null.
  * punkter = [{navn, lat, lon, hy (m over bakken), x, y (bildepiksler), vekt}]
  * linjer  = [{navn, kart: [[lat, lon], …], bilde: [[x, y], …]}]
- * frie    = {retning, kamH, fov}  (horisonten er alltid fri)
- * Returnerer {retning, yH, kamH, fov, rest, n, detaljer: [{navn, feil}]} eller {feil}.
+ * frie    = {retning, kamH, fov, posisjon, helning}  (horisonten er alltid fri)
+ * Returnerer {retning, yH, kamH, fov, helning, pos: {ø, n} (flytting av kameraet i m), rest, n, detaljer: [{navn, feil}]} eller {feil}.
  */
 export function tilpass({ p, oppsett, dem, punkter = [], linjer = [], frie = {} }) {
   if (!oppsett?.harSted) return { feil: "Sett kamerastedet i kartet først." };
@@ -48,38 +48,62 @@ export function tilpass({ p, oppsett, dem, punkter = [], linjer = [], frie = {} 
   const frihet = P.length * 2 + L.length * 2;
   if (!frihet) return { feil: "Ingen grunnpunkter, bygg eller linjer er plassert både i kartet og i bildet ennå." };
 
-  const fri = { retning: !!frie.retning, kamH: !!frie.kamH, fov: !!frie.fov && type === "pinhole" };
-  const nFri = 1 + fri.retning + fri.kamH + fri.fov;
+  const fri = { retning: !!frie.retning, kamH: !!frie.kamH, fov: !!frie.fov && type !== "equirekt", pos: !!frie.posisjon, hel: !!frie.helning };
+  // Egen posisjon (to ukjente) krever mange punkter for å være bestemt; helningen punkter ut mot begge sider
+  if (fri.pos && P.length + L.length < 5) fri.pos = false;
+  if (fri.hel && P.length + L.length < 3) fri.hel = false;
+  const nFri = 1 + fri.retning + fri.kamH + fri.fov + 2 * fri.pos + fri.hel;
   if (frihet < nFri + 1) {
-    // For lite å gå på: lås synsfeltet først, så retningen
+    // For lite å gå på: lås posisjonen, helningen og synsfeltet først, så retningen
+    fri.pos = false;
+    fri.hel = false;
     if (fri.fov) fri.fov = false;
     if (frihet < 1 + fri.retning + fri.kamH + 1 && fri.retning) fri.retning = false;
     if (frihet < 1 + fri.kamH + 1) return { feil: "For få punkter: legg inn flere grunnpunkter, hjørner eller linjer (eller velg kamerahøyde selv)." };
   }
 
   // Startverdier
-  const start = { ψ: oppsett.retning ?? 0, yH: p.horisontY, lnh: Math.log(Math.max(0.2, p.kamerahøyde ?? 1.6)), F: p.fovGrader };
-  const pakk = (s) => [s.ψ, s.yH / 10, s.lnh * 10, s.F].filter((_, i) => [fri.retning, true, fri.kamH, fri.fov][i]);
-  const pakkUt = (v) => { const s = { ...start }; let i = 0; if (fri.retning) s.ψ = v[i++]; s.yH = v[i++] * 10; if (fri.kamH) s.lnh = v[i++] / 10; if (fri.fov) s.F = v[i++]; return s; };
+  const start = { ψ: oppsett.retning ?? 0, yH: p.horisontY, lnh: Math.log(Math.max(0.2, p.kamerahøyde ?? 1.6)), F: p.fovGrader, cø: 0, cn: 0, hel: p.helning ?? 0 };
+  const pakk = (s) => [s.ψ, s.yH / 10, s.lnh * 10, s.F, s.cø / 2, s.cn / 2, s.hel * 2].filter((_, i) => [fri.retning, true, fri.kamH, fri.fov, fri.pos, fri.pos, fri.hel][i]);
+  const pakkUt = (v) => {
+    const s = { ...start }; let i = 0;
+    if (fri.retning) s.ψ = v[i++]; s.yH = v[i++] * 10; if (fri.kamH) s.lnh = v[i++] / 10; if (fri.fov) s.F = v[i++];
+    if (fri.pos) { s.cø = v[i++] * 2; s.cn = v[i++] * 2; }
+    if (fri.hel) s.hel = v[i++] / 2;
+    return s;
+  };
+  // Bakken under kameraet når det er flyttet (i forhold til bakken på GPS-posisjonen)
+  let gKbuf = null;
+  const gK = (s) => { if (!gKbuf || gKbuf[0] !== s.cø || gKbuf[1] !== s.cn) gKbuf = [s.cø, s.cn, grunn(s.cø, s.cn)]; return gKbuf[2]; };
 
-  const projiser = (s, ø, n, g) => {
+  const projiser = (s, ø0, n0, g0) => {
+    const ø = ø0 - s.cø, n = n0 - s.cn, g = s.cø || s.cn ? g0 - gK(s) : g0;
     const ψ = s.ψ * RAD, c = Math.cos(ψ), si = Math.sin(ψ);
     const x = ø * c - n * si, z = ø * si + n * c, r = Math.hypot(x, z);
     const y = g - KRUM * r * r, h = Math.exp(s.lnh);
+    // Rettet bildepunkt (u, v), så helningen (samme som Perspektiv.fraRett)
+    const ρ = s.hel * RAD;
     if (type === "pinhole") {
       if (z < 1) return null;
-      const f = (B / 2) / Math.tan(s.F * RAD / 2);
-      return [B / 2 + f * x / z, s.yH + f * (h - y) / z];
+      const f = (B / 2) / Math.tan(s.F * RAD / 2), du = f * x / z, dv = f * (h - y) / z;
+      if (!ρ) return [B / 2 + du, s.yH + dv];
+      const c = Math.cos(ρ), si2 = Math.sin(ρ);
+      return [B / 2 + du * c + dv * si2, s.yH - du * si2 + dv * c];
     }
     if (r < 1) return null;
     const θ = Math.atan2(x, z);
-    if (type === "sylinder") { const f = B / (s.F * RAD); return [xC + f * θ, s.yH + f * (h - y) / r]; }
-    const f = B / (2 * Math.PI);
-    return [xC + f * θ, s.yH + f * Math.atan2(h - y, r)];
+    const f = type === "sylinder" ? B / (s.F * RAD) : B / (2 * Math.PI);
+    const v = type === "sylinder" ? s.yH + f * (h - y) / r : s.yH + f * Math.atan2(h - y, r);
+    return [xC + f * θ, ρ ? v - f * Math.tan(ρ) * Math.sin(θ) : v];
   };
   const du = (a) => (omløp ? a - B * Math.round(a / B) : a);
   const ρ = (d2) => C * C * Math.log(1 + d2 / (C * C));
-  const strafF = (s) => (s.F < 20 ? (20 - s.F) ** 2 * 100 : s.F > 120 ? (s.F - 120) ** 2 * 100 : 0) + (s.lnh < Math.log(0.15) ? 1e4 : s.lnh > Math.log(80) ? 1e4 : 0);
+  const FMAKS = type === "pinhole" ? 120 : 360;
+  const POS_SIGMA = 15; // m: typisk usikkerhet i GPS-posisjonen – flytting koster mer jo lenger det er
+  const strafF = (s) => (s.F < 20 ? (20 - s.F) ** 2 * 100 : s.F > FMAKS ? (s.F - FMAKS) ** 2 * 100 : 0)
+    + (Math.abs(s.hel) > 15 ? (Math.abs(s.hel) - 15) ** 2 * 100 : 0)
+    + (s.lnh < Math.log(0.15) ? 1e4 : s.lnh > Math.log(80) ? 1e4 : 0)
+    + (fri.pos ? 0.5 * C * C * ((s.cø * s.cø + s.cn * s.cn) / (POS_SIGMA * POS_SIGMA)) : 0);
 
   const kost = (s, detalj = null) => {
     let sum = strafF(s);
@@ -123,9 +147,17 @@ export function tilpass({ p, oppsett, dem, punkter = [], linjer = [], frie = {} 
     for (let d = -0.15; d <= 0.15; d += 0.005) { const s = { ...s0, yH: start.yH + d * p.høyde }; const k = kost(s); if (k < best) { best = k; bestY = s.yH; } }
     s0.yH = bestY;
   }
+  // Helningen: grovsøk (±8°), med horisonten søkt på nytt for hver helning
+  if (fri.hel) {
+    const søkY = (s) => { let b = kost(s), y = s.yH; for (let d = -0.05; d <= 0.05; d += 0.005) { const k = kost({ ...s, yH: s0.yH + d * p.høyde }); if (k < b) { b = k; y = s0.yH + d * p.høyde; } } return [b, y]; };
+    let [best, bestY] = søkY(s0), bestH = s0.hel;
+    for (let hh = -8; hh <= 8; hh += 0.5) { const [k, y] = søkY({ ...s0, hel: hh }); if (k < best) { best = k; bestH = hh; bestY = y; } }
+    s0.hel = bestH; s0.yH = bestY;
+  }
   Object.assign(start, s0);
-  const steg = [fri.retning ? 1.5 : null, p.høyde * 0.01 / 10, fri.kamH ? 1.5 : null, fri.fov ? 3 : null].filter((v) => v != null);
-  const v = nelderMead((x) => kost(pakkUt(x)), pakk(start), steg, 900);
+  const steg = [fri.retning ? 1.5 : null, p.høyde * 0.01 / 10, fri.kamH ? 1.5 : null, fri.fov ? 3 : null, fri.pos ? 2 : null, fri.pos ? 2 : null, fri.hel ? 1 : null].filter((v) => v != null);
+  let v = nelderMead((x) => kost(pakkUt(x)), pakk(start), steg, 1500);
+  v = nelderMead((x) => kost(pakkUt(x)), v, steg.map((x) => x / 4), 900); // omstart: Nelder–Mead stopper ofte for tidlig
   const s = pakkUt(v);
   const detaljer = [];
   kost(s, detaljer);
@@ -138,7 +170,7 @@ export function tilpass({ p, oppsett, dem, punkter = [], linjer = [], frie = {} 
     avstand: avst.length ? Math.max(...avst) / Math.min(...avst) : 1,
     side: xs.length ? (Math.max(...xs) - Math.min(...xs)) / B : 0,
   };
-  return { retning: ((s.ψ % 360) + 360) % 360, yH: s.yH, kamH: Math.exp(s.lnh), fov: s.F, rest, median, spredning, n: P.length, linjer: L.length, detaljer, fri };
+  return { retning: ((s.ψ % 360) + 360) % 360, yH: s.yH, kamH: Math.exp(s.lnh), fov: s.F, helning: s.hel, pos: { ø: s.cø, n: s.cn }, rest, median, spredning, n: P.length, linjer: L.length, detaljer, fri };
 }
 
 /** Nelder–Mead: minimer f fra x0 med startsteg per parameter. */

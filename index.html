@@ -98,48 +98,226 @@
           </select>
         </label>
         <div class="steg">
-          <button class="knapp" data-steg="kart">① Kart / GPS</button>
-          <button class="knapp" data-steg="grunnpunkter">② Grunnpunkter</button>
-          <button class="knapp" data-steg="kjennetegn">③ Linjer og bygg</button>
-          <button class="knapp" data-steg="horisont">④ Horisont</button>
-          <button class="knapp" data-steg="kontroll">⑤ Kontroll</button>
+          <button class="knapp" data-steg="kart">① Posisjon</button>
+          <button class="knapp" data-steg="grunnpunkter">② Punkter i bildet</button>
+          <button class="knapp" data-steg="kartpunkter">③ Punkter i kartet</button>
+          <button class="knapp" data-steg="sektor">④ Ildsektor og terreng</button>
+          <button class="knapp" data-steg="tilpass">⑤ Beregn</button>
+          <button class="knapp" data-steg="horisont">⑥ Horisont</button>
+          <button class="knapp" data-steg="overlay">⑦ Høydeoverlay</button>
+          <button class="knapp" data-steg="kjennetegn">⑧ Tegn</button>
+          <button class="knapp" data-steg="kontroll">⑨ Kontroll</button>
         </div>
 
+        <!-- ① Posisjon -->
+        <div data-stegpanel="kart">
+          <p class="info">Hvor står du (egen stilling), og hvor høyt over bakken var kameraet? Posisjonen hentes fra bildet
+            når den finnes. Du kan også trykke i kartet, dra 📷 eller bruke enhetens posisjon.</p>
+          <div class="etikett">Egen posisjon (GPS)</div>
+          <input type="text" id="kart-sted" class="tekstfelt" inputmode="decimal" placeholder="Breddegrad, lengdegrad – f.eks. 59.7441, 10.2045">
+          <div class="rad">
+            <button class="knapp" id="kart-velg-sted">📍 Velg i kartet</button>
+            <button class="knapp" id="kart-min-pos">📡 Min posisjon</button>
+          </div>
+          <div class="etikett">Kameraets høyde over bakken <span class="forklaring">(øyehøyde der bildet ble tatt)</span></div>
+          <div class="rutenett r3" id="kamh-valg"></div>
+          <div class="rad tall">
+            <button class="knapp" id="kamh-minus">−</button>
+            <output id="kamh-verdi">Auto</output>
+            <button class="knapp" id="kamh-pluss">+</button>
+          </div>
+          <p class="info liten-info" id="kart-status"></p>
+          <button class="knapp primær" data-gå-steg="grunnpunkter">Neste: punkter i bildet</button>
+        </div>
+
+        <!-- ② Punkter i bildet -->
+        <div data-stegpanel="grunnpunkter">
+          <p class="info">Velg tydelige punkter i bildet som du også finner i kartet: hushjørner, veikryss, store steiner,
+            enkelttrær, stolper. Skriv navnet og trykk på <b>foten</b> av punktet i bildet. Ta med punkter både nært og
+            langt unna, og ut mot begge sider.</p>
+          <input type="text" id="gp-navn" class="tekstfelt" placeholder="Navn på punktet, f.eks. Låvehjørnet" maxlength="40">
+          <ol class="gp-liste" id="gp-liste"></ol>
+          <div class="status" id="gp-kal-status"></div>
+          <button class="knapp primær" data-gå-steg="kartpunkter">Neste: plasser punktene i kartet</button>
+          <button class="knapp" id="gp-manuell">Uten kart: kjent avstand</button>
+        </div>
+
+        <!-- ③ Punkter i kartet -->
+        <div data-stegpanel="kartpunkter">
+          <p class="info">Velg et punkt i lista og trykk der det ligger i kartet. Zoom godt inn for å treffe. Når to eller
+            flere punkter er plassert, finner appen retningen til klokka 12.</p>
+          <ol class="gp-liste" id="kart-gp-liste"></ol>
+          <label class="glider">Retning til klokka 12: <b id="kart-retning-verdi">–</b>
+            <input type="range" id="kart-retning" min="0" max="359" step="1" value="0">
+          </label>
+          <button class="knapp" id="kart-retning-gp" title="Bruker punkter som er plassert både i kartet og i bildet">🧭 Rett inn etter punktene</button>
+          <input type="text" id="kart-gp-navn" class="tekstfelt" placeholder="Punkt bare i kartet: navn (trykk så i kartet)" maxlength="40">
+          <button class="knapp primær" data-gå-steg="sektor">Neste: ildsektor og terreng</button>
+        </div>
+
+        <!-- ④ Ildsektor og terrengdata -->
+        <div data-stegpanel="sektor">
+          <p class="info">Ildsektoren er det bildet dekker, ut til valgt rekkevidde (gult i kartet). Høydedata hentes for
+            hele området. Skog og bygninger hentes for rutene som er valgt (blå) – trykk på en rute i kartet for å ta den med
+            eller ut.</p>
+          <label class="glider">Rekkevidde: <b id="sektor-rekkevidde-verdi">1,5 km</b>
+            <input type="range" id="sektor-rekkevidde" min="300" max="8000" step="100" value="1500">
+          </label>
+          <div class="rad">
+            <button class="knapp liten" id="sektor-alle">Velg ruter i sektoren</button>
+            <button class="knapp liten" id="sektor-ingen">Fjern alle ruter</button>
+          </div>
+          <p class="info liten-info" id="sektor-info"></p>
+          <div class="etikett">Hva skal lastes ned</div>
+          <label class="avkrysning"><input type="checkbox" checked disabled> Høyde (terreng, åser og fjell)</label>
+          <label class="glider">Høydedata ut til (for horisonten):
+            <select id="terreng-radius" class="tekstfelt">
+              <option value="5000">5 km</option>
+              <option value="10000" selected>10 km</option>
+              <option value="15000">15 km</option>
+              <option value="20000">20 km</option>
+            </select>
+          </label>
+          <label class="avkrysning"><input type="checkbox" id="terreng-skog" checked> Skog og vegetasjon</label>
+          <label class="avkrysning"><input type="checkbox" id="terreng-bygg" checked> Bygninger</label>
+          <div class="rad">
+            <button class="knapp primær" id="terreng-last">⬇ Last ned terreng</button>
+            <button class="knapp" id="terreng-fjern" hidden>Fjern</button>
+          </div>
+          <button class="knapp" id="terreng-hindringer-igjen" hidden>⟳ Hent skog og bygninger</button>
+          <p class="info liten-info" id="terreng-status"></p>
+          <button class="knapp primær" data-gå-steg="tilpass">Neste: beregn</button>
+        </div>
+
+        <!-- ⑤ Beregn -->
+        <div data-stegpanel="tilpass">
+          <p class="info">Appen finner kameraets synsfelt, retning, høyde og posisjon som gjør at punktene i kartet
+            (med terrenghøyde) havner der du merket dem i bildet.</p>
+          <div id="tp-plass-beregn"></div>
+          <button class="knapp primær" data-gå-steg="horisont">Neste: horisont</button>
+        </div>
+
+        <!-- ⑥ Horisont -->
         <div data-stegpanel="horisont">
-          <p class="info" id="horisont-info">Den gule linja er horisonten (flatt terreng på øyehøyde). Den beregnes ut fra
-            grunnpunktene og kamerahøyden – dra i bildet eller bruk ▲ ▼ til den passer med bildet.</p>
-          <div class="etikett">Tilpass til kartet <span class="forklaring">(grunnpunkter, byggenes hjørner og linjer)</span></div>
-          <label class="avkrysning"><input type="checkbox" id="tp-retning" checked> Juster retningen til klokka 12</label>
-          <label class="avkrysning" id="tp-fov-valg"><input type="checkbox" id="tp-fov"> Juster kameraets synsfelt</label>
-          <button class="knapp primær" id="beregn-horisont">🧮 Tilpass til kartet</button>
-          <p class="info liten-info" id="tp-status"></p>
-          <details id="tp-detaljer-seksjon" class="tp-detaljer" hidden>
-            <summary>Avvik per punkt (ta bort punkter som er feil)</summary>
-            <p class="info liten-info">Strekene i bildet går fra der punktet er merket til der kartet sier det er:
-              <b style="color:#2a2">grønn</b> under 10 px, <b style="color:#b80">gul</b> under 30 px, <b style="color:#c22">rød</b> mer.
-              Fjern haken for punkter som er merket feil, og trykk «Tilpass til kartet» igjen.</p>
-            <ol class="gp-liste" id="tp-detaljer"></ol>
-          </details>
+          <p class="info" id="horisont-info">Den blå linja er horisonten slik den ser ut fra din posisjon, regnet ut fra
+            høydedataene, med navn og høyde på toppene. Den skal ligge over åsene og fjellene i bildet. Gul linje er flat
+            horisont på øyehøyde.</p>
+          <label class="avkrysning" id="silhuett-valg" hidden><input type="checkbox" id="vis-silhuett" checked> Vis horisonten fra høydedata (blå)</label>
+          <div class="etikett">Flytt opp/ned <span class="forklaring">(eller dra i bildet)</span></div>
           <div class="rad">
             <button class="knapp" id="horisont-opp">▲ Opp</button>
             <button class="knapp" id="horisont-ned">▼ Ned</button>
           </div>
+          <div class="etikett">Helning <span class="forklaring">(hvis bildet er tatt litt skrått: linjene stiger mot den ene siden)</span></div>
+          <div class="rad">
+            <button class="knapp" data-fin="hel:0.25">↺ 0,25°</button>
+            <button class="knapp" data-fin="hel:-0.25">↻ 0,25°</button>
+          </div>
           <div id="retn-seksjon" hidden>
-            <div class="etikett">Drei retningen <span class="forklaring">(så terrenglinja og bildet passer sideveis)</span></div>
+            <div class="etikett">Drei sideveis <span class="forklaring">(så toppene passer med bildet)</span></div>
             <div class="rad">
               <button class="knapp" id="retn-venstre">◀ 0,5°</button>
               <button class="knapp" id="retn-høyre">0,5° ▶</button>
             </div>
           </div>
-          <label class="avkrysning" id="silhuett-valg" hidden><input type="checkbox" id="vis-silhuett" checked> Vis terrenglinja fra høydedata (blå)</label>
           <div id="pano-klokke" hidden>
             <p class="info">Snu deg i panoramaet (◀ ▶ nede til venstre, eller hold høyre museknapp og dra) til
               hovedretningen er midt i bildet, og trykk:</p>
             <button class="knapp" id="sett-klokke12">🎯 Klokka 12 = midt i bildet</button>
           </div>
+          <button class="knapp primær" data-gå-steg="overlay">Neste: høydeoverlay</button>
+        </div>
+
+        <!-- ⑦ Høydeoverlay og finjustering -->
+        <div data-stegpanel="overlay">
+          <p class="info">Høydekurvene (oransje, med høyde over havet) og avstandsbuene (hvite) fra terrengdataene tegnes over bildet, bare der terrenget er synlig fra din posisjon. Finjuster til
+            de følger terrenget du ser: koller, søkk, skogkanter og veier.</p>
+          <label class="glider">Overlay: <b id="overlay-styrke-verdi">70 %</b>
+            <input type="range" id="overlay-styrke" min="10" max="100" step="5" value="70">
+          </label>
+          <div class="etikett">Retning</div>
+          <div class="rad">
+            <button class="knapp liten" data-fin="retn:0.2">◀ 0,2°</button>
+            <button class="knapp liten" data-fin="retn:-0.2">0,2° ▶</button>
+          </div>
+          <div class="etikett">Horisont og kamerahøyde</div>
+          <div class="rad">
+            <button class="knapp liten" data-fin="hor:-2">▲ Horisont</button>
+            <button class="knapp liten" data-fin="hor:2">▼ Horisont</button>
+          </div>
+          <div class="rad">
+            <button class="knapp liten" data-fin="hel:0.1">↺ Helning 0,1°</button>
+            <button class="knapp liten" data-fin="hel:-0.1">↻ Helning 0,1°</button>
+          </div>
+          <div class="rad">
+            <button class="knapp liten" data-fin="kamh:-0.1">− 0,1 m</button>
+            <button class="knapp liten" data-fin="kamh:0.1">+ 0,1 m</button>
+          </div>
+          <div class="etikett">Egen posisjon <span class="forklaring">(flytt 2 m)</span></div>
+          <div class="rad">
+            <button class="knapp liten" data-fin="pos:0:2">▲ Fram</button>
+            <button class="knapp liten" data-fin="pos:0:-2">▼ Bak</button>
+            <button class="knapp liten" data-fin="pos:-2:0">◀ Venstre</button>
+            <button class="knapp liten" data-fin="pos:2:0">Høyre ▶</button>
+          </div>
+          <p class="info liten-info" id="overlay-status"></p>
+          <button class="knapp primær" data-gå-steg="kjennetegn">Neste: tegn vegetasjon og bygg</button>
+        </div>
+
+        <!-- ⑧ Tegn -->
+        <div data-stegpanel="kjennetegn">
+          <p class="info">Tegn inn det som påvirker sikt og skudd. <b>Bygg</b>: hjørnene i kartet, så fot og topp i bildet.
+            <b>Vegetasjon og dekning</b>: velg type og <b>mal</b> over det i bildet med pensel eller spray (som i et
+            tegneprogram), eller tegn omrisset punkt for punkt – innsynet sier hvor mye man ser gjennom.
+            <b>Linje</b>: en trelinje, vei eller åkerkant i bildet og i kartet gjør tilpasningen sikrere.</p>
+          <label class="glider">Type
+            <select id="kj-type" class="tekstfelt"></select>
+          </label>
+          <div class="rad">
+            <button class="knapp primær" id="kj-mal">🖌 Mal</button>
+            <button class="knapp" id="kj-ny-dekning">＋ Omriss</button>
+            <button class="knapp" id="kj-nytt-bygg">＋ Bygg</button>
+            <button class="knapp" id="kj-ny-linje">＋ Linje</button>
+          </div>
+          <input type="text" id="kj-navn" class="tekstfelt" placeholder="Navn (valgfritt), f.eks. Granholtet, Låven" maxlength="40">
+          <div id="kj-aktiv" class="status kj-aktiv" hidden>
+            <div id="kj-tekst"></div>
+            <div id="kj-pensel" class="kj-pensel" hidden>
+              <div class="rad">
+                <button class="knapp liten" data-verktøy="pensel">🖌 Pensel</button>
+                <button class="knapp liten" data-verktøy="spray">💨 Spray</button>
+                <button class="knapp liten" data-verktøy="visk">🧽 Visk ut</button>
+              </div>
+              <label class="glider">Størrelse: <b id="pensel-str-verdi">40 px</b>
+                <input type="range" id="pensel-str" min="6" max="200" step="2" value="40">
+              </label>
+            </div>
+            <div class="rad">
+              <button class="knapp liten" id="kj-angre">↶ Angre</button>
+              <button class="knapp liten" id="kj-hopp">Hopp over</button>
+              <button class="knapp liten primær" id="kj-ferdig">Ferdig ✓</button>
+              <button class="knapp liten" id="kj-avbryt">Avbryt</button>
+            </div>
+          </div>
+          <ol class="gp-liste" id="kj-liste"></ol>
+          <p class="info liten-info">Tips: zoom inn med 🔍+ (eller musehjul / to fingre) for å treffe nøyaktig. Mens du
+            holder fingeren nede, viser lupa hvor punktet havner – det settes når du slipper.</p>
           <button class="knapp primær" data-gå-steg="kontroll">Neste: kontroll</button>
         </div>
 
+        <!-- ⑨ Kontroll -->
+        <div data-stegpanel="kontroll">
+          <p class="info">Siste kontroll. Lista viser avviket for hvert punkt, bygg og linje. Ta bort det som er feil, og
+            beregn på nytt. Trykk i bildet for å se avstand og retning – en målskive (1×1,8 m) vises i riktig størrelse.</p>
+          <div id="tp-plass-kontroll"></div>
+          <label class="glider" id="fov-glider"><span id="fov-navn">Kameraets synsfelt</span>: <b id="fov-verdi">66°</b>
+            <input type="range" id="fov" min="20" max="100" step="1" value="66">
+          </label>
+          <label class="avkrysning"><input type="checkbox" id="vis-linjer" checked> Vis avstandslinjer og klokkeretninger</label>
+          <button class="knapp primær stor" data-modus-gå="oppsett">Neste: oppsett</button>
+        </div>
+
+        <!-- Uten kart: kjent avstand -->
         <div data-stegpanel="ref">
           <p class="info">Uten kart: trykk på et punkt på bakken med kjent avstand, og velg avstanden. Kamerahøyden regnes
             da ut fra horisonten.</p>
@@ -154,93 +332,26 @@
             <button class="knapp" id="ref-pluss">+</button>
           </div>
           <button class="knapp primær" data-gå-steg="kontroll">Neste: kontroll</button>
-          <button class="knapp" data-gå-steg="grunnpunkter">↩ Tilbake til grunnpunkter</button>
+          <button class="knapp" data-gå-steg="grunnpunkter">↩ Tilbake til punkter i bildet</button>
         </div>
 
-        <div data-stegpanel="kontroll">
-          <p class="info">Trykk i bildet for å se avstand og retning. En målskive (1×1,8 m) vises i riktig størrelse.</p>
-          <label class="glider" id="fov-glider"><span id="fov-navn">Kameraets synsfelt</span>: <b id="fov-verdi">66°</b>
-            <input type="range" id="fov" min="20" max="100" step="1" value="66">
-          </label>
-          <label class="avkrysning"><input type="checkbox" id="vis-linjer" checked> Vis avstandslinjer og klokkeretninger</label>
-          <button class="knapp primær stor" data-modus-gå="oppsett">Neste: oppsett</button>
-        </div>
-
-        <div data-stegpanel="kjennetegn">
-          <p class="info">Linjer og bygg gjør kalibreringen mot kartet mer nøyaktig. <b>Linje</b>: tegn en trelinje, vei
-            eller åkerkant i bildet, og så den samme i kartet. <b>Bygg</b>: trykk hjørnene i kartet, og så foten og toppen av
-            veggen ved hvert hjørne i bildet – bygget blir da også et hinder for kuler og siktelinjer. <b>Dekning</b>: tegn
-            omrisset av noe som skjuler det bak (hus, vegg, busker) og velg materiale.</p>
-          <div class="rad">
-            <button class="knapp" id="kj-ny-linje">＋ Linje</button>
-            <button class="knapp" id="kj-nytt-bygg">＋ Bygg</button>
-            <button class="knapp" id="kj-ny-dekning">＋ Dekning</button>
-          </div>
-          <input type="text" id="kj-navn" class="tekstfelt" placeholder="Navn (valgfritt), f.eks. Trelinja, Låven" maxlength="40">
-          <div id="kj-aktiv" class="status kj-aktiv" hidden>
-            <div id="kj-tekst"></div>
-            <div class="rad">
-              <button class="knapp liten" id="kj-angre">↶ Angre</button>
-              <button class="knapp liten" id="kj-hopp">Hopp over</button>
-              <button class="knapp liten primær" id="kj-ferdig">Ferdig ✓</button>
-              <button class="knapp liten" id="kj-avbryt">Avbryt</button>
-            </div>
-          </div>
-          <ol class="gp-liste" id="kj-liste"></ol>
-          <p class="info liten-info">Tips: zoom inn med 🔍+ (eller musehjul / to fingre) for å treffe nøyaktig. Mens du
-            holder fingeren nede, viser lupa hvor punktet havner – det settes når du slipper.</p>
-          <button class="knapp primær" data-gå-steg="horisont">Neste: horisont og tilpasning</button>
-        </div>
-
-        <div data-stegpanel="grunnpunkter">
-          <p class="info">Trykk på et grunnpunkt i lista (eller 📷) og så på <b>foten</b> av det i bildet. Punkter du la inn i
-            kartet gir avstand og retning; da regnes horisonten ut selv. Du kan også lage nye grunnpunkter fra det du ser:
-            skriv navnet og trykk i bildet – og så plassere dem i kartet med 🌍.</p>
-          <input type="text" id="gp-navn" class="tekstfelt" placeholder="Nytt grunnpunkt: navn, f.eks. Stor stein" maxlength="40">
-          <ol class="gp-liste" id="gp-liste"></ol>
-          <div class="status" id="gp-kal-status"></div>
-          <div class="rad">
-            <button class="knapp" id="gp-til-kart">🗺 Til kartet</button>
-            <button class="knapp" id="gp-manuell">Uten kart: kjent avstand</button>
-          </div>
-          <button class="knapp primær" data-gå-steg="kjennetegn">Neste: linjer og bygg</button>
-          <button class="knapp" data-gå-steg="horisont">Hopp til horisont</button>
-        </div>
-
-        <div data-stegpanel="kart">
-          <p class="info">Angi hvor bildet er tatt og hvilken retning som er klokka 12. Trykk i kartet for å legge
-            inn grunnpunkter – de plasseres da i bildet ut fra retning og avstand fra kamerastedet.</p>
-          <div class="etikett">Kamerasted (GPS)</div>
-          <input type="text" id="kart-sted" class="tekstfelt" inputmode="decimal" placeholder="Breddegrad, lengdegrad – f.eks. 59.7441, 10.2045">
-          <div class="rad">
-            <button class="knapp" id="kart-velg-sted">📍 Velg i kartet</button>
-            <button class="knapp" id="kart-min-pos">📡 Min posisjon</button>
-          </div>
-          <label class="glider">Retning til klokka 12: <b id="kart-retning-verdi">–</b>
-            <input type="range" id="kart-retning" min="0" max="359" step="1" value="0">
-          </label>
-          <button class="knapp" id="kart-retning-gp" title="Bruker grunnpunkter som er plassert både i kartet og i bildet">🧭 Rett inn etter grunnpunkter i bildet</button>
-          <input type="text" id="kart-gp-navn" class="tekstfelt" placeholder="Navn på nytt grunnpunkt (trykk så i kartet)" maxlength="40">
-          <div class="etikett">Kamerahøyde over bakken <span class="forklaring">(øyehøyde der bildet ble tatt)</span></div>
-          <div class="rutenett r3" id="kamh-valg"></div>
-          <div class="rad tall">
-            <button class="knapp" id="kamh-minus">−</button>
-            <output id="kamh-verdi">Auto</output>
-            <button class="knapp" id="kamh-pluss">+</button>
-          </div>
-          <div class="etikett">Grunnpunkter i kartet</div>
-          <ol class="gp-liste" id="kart-gp-liste"></ol>
-          <p class="info liten-info" id="kart-status"></p>
-
-          <div class="etikett">Terrengdata <span class="forklaring">(høyde, skog og bygninger rundt kamerastedet)</span></div>
-          <div class="rad">
-            <button class="knapp" id="terreng-last">⬇ Last ned terreng</button>
-            <button class="knapp" id="terreng-fjern" hidden>Fjern</button>
-          </div>
-          <button class="knapp" id="terreng-hindringer-igjen" hidden>⟳ Hent skog og bygninger</button>
-          <label class="avkrysning"><input type="checkbox" id="terreng-hindringer" checked> Med skog og bygninger</label>
-          <p class="info liten-info" id="terreng-status"></p>
-          <button class="knapp primær" data-gå-steg="grunnpunkter">Neste: grunnpunkter i bildet</button>
+        <!-- Tilpasning (flyttes mellom ⑤ og ⑨) -->
+        <div id="tp-blokk" class="tp-blokk">
+          <div class="etikett">Hva skal beregnes</div>
+          <label class="avkrysning"><input type="checkbox" id="tp-retning" checked> Retning (klokka 12)</label>
+          <label class="avkrysning" id="tp-fov-valg"><input type="checkbox" id="tp-fov" checked> Kameraets objektiv (synsfelt)</label>
+          <label class="avkrysning"><input type="checkbox" id="tp-kamh" checked> Kamerahøyde (når punktene ligger på ulik avstand)</label>
+          <label class="avkrysning"><input type="checkbox" id="tp-hel" checked> Helning (bildet tatt litt skrått, trenger 3+ punkter)</label>
+          <label class="avkrysning"><input type="checkbox" id="tp-pos"> Egen posisjon (når GPS-en er unøyaktig, trenger 5+ punkter)</label>
+          <button class="knapp primær" id="beregn-horisont">🧮 Beregn og tilpass</button>
+          <p class="info liten-info" id="tp-status"></p>
+          <details id="tp-detaljer-seksjon" class="tp-detaljer" hidden>
+            <summary>Avvik per punkt (ta bort punkter som er feil)</summary>
+            <p class="info liten-info">Strekene i bildet går fra der punktet er merket til der kartet sier det er:
+              <b style="color:#2a2">grønn</b> under 10 px, <b style="color:#b80">gul</b> under 30 px, <b style="color:#c22">rød</b> mer.
+              Fjern haken for punkter som er merket feil, og beregn på nytt.</p>
+            <ol class="gp-liste" id="tp-detaljer"></ol>
+          </details>
         </div>
 
         <div id="kal-status" class="status"></div>
@@ -272,6 +383,10 @@
         <h2>Skytter</h2>
         <div class="rutenett r2" id="skyttermodus"></div>
         <p class="info liten-info" id="skyttermodus-info"></p>
+
+        <h2>Underlag</h2>
+        <div class="rutenett r3" id="fuktighet"></div>
+        <p class="info liten-info" id="fuktighet-info"></p>
 
         <h2>Fiender og scenario</h2>
         <p class="info liten-info">Lag en eller flere grupper. Hver gruppe får en startlinje (dras i bildet, eller to trykk i

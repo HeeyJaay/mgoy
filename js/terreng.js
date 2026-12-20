@@ -29,11 +29,15 @@ export class Perspektiv {
     // Hullkamera: horisontalt synsfelt. Sylinder: grader panoramaet dekker. Equirekt: alltid 360.
     this.fovGrader = type === "pinhole" ? 66 : type === "sylinder" ? 180 : 360;
     this.senterU = 0.5;       // klokka 12 som andel av bildebredden (panorama)
+    // Helning (grader): kameraet holdt litt skrått, + = horisonten i bildet stiger mot høyre. Modellen regner i
+    // «rettede» bildekoordinater (som om kameraet var vannrett); tilRett/fraRett går mellom dem og bildet.
+    this.helning = 0;
     this.kamH = null;         // kjent kamerahøyde over bakken (m); null = utledes fra referansepunktet
     this.kamHAuto = true;     // true: kamH er ikke valgt av brukeren, men regnes ut fra grunnpunktene
     this.dem = null;          // Terrengmodell (terrengdata.js): høyde over kamerastedets bakke, hindringer
     // Dekning tegnet i bildet (hus, vegg, busker): [{id, navn, materiale, poly: [[x, y], …] i bildepiksler,
-    // dybde(x) -> avstand (m; hullkamera: framover, panorama: langs bakken) til flaten i bildekolonnen x}]
+    // dybde(x, y) -> avstand (m; hullkamera: framover, panorama: langs bakken) til flaten i bildepunktet; malte
+    // dekninger har i tillegg inne(x, y) i stedet for poly]
     this.dekninger = [];
   }
 
@@ -41,14 +45,52 @@ export class Perspektiv {
   dekningVed(x, y) {
     let best = null, bestD = Infinity;
     for (const d of this.dekninger) {
-      if (!punktIPoly(x, y, d.poly)) continue;
-      const D = d.dybde(x);
+      if ((d.innsyn ?? 0) >= 0.5) continue; // man ser gjennom (høyt gress, gjerde): siktelinjen går videre
+      if (!(d.inne ? d.inne(x, y) : punktIPoly(x, y, d.poly))) continue;
+      const D = d.dybde(x, y);
       if (D < bestD) { best = d; bestD = D; }
     }
     return best;
   }
 
-  /** Punktet på synsstrålen gjennom (x, y) som ligger i dybden D (m), som et tilBakke-svar. */
+  get harHelning() { return Math.abs(this.helning) > 1e-4; }
+  /**
+   * Bildepunkt -> rettet punkt [u, v] (som om kameraet var holdt vannrett). Hullkamera: dreiing om (xC, horisontY).
+   * Panorama: loddrett forskyvning som følger sinus til retningen (et skrått panorama gir en bølgete horisont).
+   */
+  tilRett(x, y) {
+    if (!this.harHelning) return [x, y];
+    const ρ = this.helning * RAD;
+    if (this.panorama) return [x, y + this.f * Math.tan(ρ) * Math.sin((x - this.xC) / this.f)];
+    const dx = x - this.xC, dy = y - this.horisontY, c = Math.cos(ρ), s = Math.sin(ρ);
+    return [this.xC + dx * c - dy * s, this.horisontY + dx * s + dy * c];
+  }
+  /** Rettet punkt [u, v] -> bildepunkt [x, y]. */
+  fraRett(u, v) {
+    if (!this.harHelning) return [u, v];
+    const ρ = this.helning * RAD;
+    if (this.panorama) return [u, v - this.f * Math.tan(ρ) * Math.sin((u - this.xC) / this.f)];
+    const du = u - this.xC, dv = v - this.horisontY, c = Math.cos(ρ), s = Math.sin(ρ);
+    return [this.xC + du * c + dv * s, this.horisontY - du * s + dv * c];
+  }
+  /** Bilderaden der den (rettede) raden v krysser bildekolonnen x – for å tegne vannrette linjer i bildet. */
+  linje(v, x0, x1, n = 24) {
+    const ut = [];
+    for (let i = 0; i <= n; i++) { const u = x0 + (x1 - x0) * i / n; ut.push(this.fraRett(u, v)); }
+    return ut;
+  }
+  /** Horisontraden (rettet) som gjør at horisonten går gjennom bildepunktet (x, y). */
+  horisontGjennom(x, y) {
+    if (!this.harHelning) return y;
+    const ρ = this.helning * RAD;
+    return this.panorama ? y + this.f * Math.tan(ρ) * Math.sin((x - this.xC) / this.f) : y + (x - this.xC) * Math.tan(ρ);
+  }
+  /** Ligger bildepunktet under horisonten (med margin i piksler)? */
+  underHorisont(x, y, margin = 0) { return this.tilRett(x, y)[1] > this.horisontY + margin; }
+  /** Retning og høydevinkel (rad) for et bildepunkt, med helningen tatt med. */
+  vinkler(x, y) { const [u, v] = this.tilRett(x, y); return { θ: this.asimut(u), e: this.elevasjon(v) }; }
+
+  /** Punktet på synsstrålen gjennom det rettede punktet (x, y) som ligger i dybden D (m), som et tilBakke-svar. */
   punktPåDybde(x, y, D, d = null) {
     const h = this.kamerahøyde;
     if (!this.panorama) {
@@ -80,7 +122,8 @@ export class Perspektiv {
     return this.type === "equirekt" ? this.ref.avstand * Math.tan(dy / this.f) : dy * this.ref.avstand / this.f;
   }
 
-  /** Retning (rad, + = høyre) for en bildekolonne; i 360° pakket inn i (-π, π]. */
+  // asimut, elevasjon, yForAvstand, avstandForY og xForVinkel regner i rettede koordinater (se tilRett).
+  /** Retning (rad, + = høyre) for en (rettet) bildekolonne; i 360° pakket inn i (-π, π]. */
   asimut(x) {
     if (!this.panorama) return Math.atan((x - this.xC) / this.f);
     let θ = (x - this.xC) / this.f;
@@ -93,7 +136,8 @@ export class Perspektiv {
     return this.type === "equirekt" ? d : Math.atan(d);
   }
   /** Retningsvektor [x, y, z] fra kameraet gjennom bildepunktet. */
-  stråle(x, y) {
+  stråle(x, y) { const [u, v] = this.tilRett(x, y); return this.stråleRett(u, v); }
+  stråleRett(x, y) {
     if (!this.panorama) return [(x - this.xC) / this.f, -(y - this.horisontY) / this.f, 1];
     const θ = this.asimut(x), e = this.elevasjon(y);
     return [Math.sin(θ) * Math.cos(e), Math.sin(e), Math.cos(θ) * Math.cos(e)];
@@ -117,13 +161,14 @@ export class Perspektiv {
    */
   tilBakke(x, y, { bak = false, utenDekning = false } = {}) {
     if (!this.kalibrert) return null;
-    let r = this.dem ? this.tilBakkeTerreng(x, y, bak) : this.tilBakkeFlat(x, y, bak);
+    const [u, v] = this.tilRett(x, y);
+    let r = this.dem ? this.tilBakkeTerreng(u, v, bak) : this.tilBakkeFlat(u, v, bak);
     // Dekning (hus, vegg, busker tegnet i bildet) som ligger nærmere enn bakken bak: siktelinjen stopper der
     if (!utenDekning && this.dekninger.length) {
       const d = this.dekningVed(x, y);
       if (d) {
-        const D = d.dybde(x), rr = r ? (this.panorama ? r.r : r.avstand) : Infinity;
-        if (D > 0.5 && D < rr) r = this.punktPåDybde(x, y, D, d);
+        const D = d.dybde(x, y), rr = r ? (this.panorama ? r.r : r.avstand) : Infinity;
+        if (D > 0.5 && D < rr) r = this.punktPåDybde(u, v, D, d);
       }
     }
     return r;
@@ -147,7 +192,7 @@ export class Perspektiv {
    * avstander.
    */
   tilBakkeTerreng(x, y, bak) {
-    const [dx, dy, dz] = this.stråle(x, y), h = this.kamerahøyde, hd = Math.hypot(dx, dz);
+    const [dx, dy, dz] = this.stråleRett(x, y), h = this.kamerahøyde, hd = Math.hypot(dx, dz);
     if (hd < 1e-6) return null;
     if (this.panorama) { if (!bak && Math.cos(this.asimut(x)) < 0.05) return null; }
     else if (dz <= 1e-4) return null;
@@ -198,14 +243,15 @@ export class Perspektiv {
     const h = this.kamerahøyde;
     if (!this.panorama) {
       if (z <= 0.02) return null;
-      return { x: this.xC + this.f * x / z, y: this.horisontY + this.f * (h - y) / z };
+      return this.bildeFraRett(this.xC + this.f * x / z, this.horisontY + this.f * (h - y) / z);
     }
     const r = Math.hypot(x, z);
     if (r <= 0.02) return null;
     const θ = Math.atan2(x, z);
     const dy = this.type === "equirekt" ? Math.atan2(h - y, r) : (h - y) / r;
-    return { x: this.xC + this.f * θ, y: this.horisontY + this.f * dy };
+    return this.bildeFraRett(this.xC + this.f * θ, this.horisontY + this.f * dy);
   }
+  bildeFraRett(u, v) { const [x, y] = this.fraRett(u, v); return { x, y }; }
 
   /** Piksler per meter for et objekt på gitt avstand. */
   skala(avstand) { return this.f / avstand; }
@@ -237,6 +283,7 @@ export class Perspektiv {
       senter: this.senterU,
       kamH: this.kamH,
       kamHAuto: this.kamHAuto,
+      helning: this.helning || 0,
     };
   }
   fraJSON(d) {
@@ -248,6 +295,7 @@ export class Perspektiv {
     if (d.senter != null) this.senterU = d.senter;
     this.kamH = d.kamH ?? null;
     this.kamHAuto = d.kamHAuto ?? (d.kamH == null);
+    this.helning = d.helning ?? 0;
   }
   lagre(bildeId) {
     try { localStorage.setItem(`${LAGRINGSNØKKEL}.${bildeId}`, JSON.stringify(this.tilJSON())); } catch {}

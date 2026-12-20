@@ -13,6 +13,7 @@
 const RAD = Math.PI / 180;
 const M_PER_GRAD = 111320;
 const NØKKEL = "mgoy.terrengdata";
+import { hentData, lagreData, slettData } from "./lager.js";
 const FLISE_ZOOM = 13;
 const OVERPASS = [
   "https://overpass-api.de/api/interpreter",
@@ -25,13 +26,14 @@ const OVERPASS = [
 const KARTVERKET_WCS = "https://wcs.geonorge.no/skwms1/wcs.hoyde-dtm-nhm-25833";
 /** Skog og bygninger hentes innenfor denne radiusen (m) – lenger ut er det bare høyde. */
 export const HINDRING_RADIUS = 1500;
+const ER_FLATE = { vann: true, myr: true };
 const BUCKET = 60; // m: oppdeling av hindringer for rask oppslag
 const R_JORD = 6371000, REFRAKSJON = 0.13;
 
 export class Terrengmodell {
   /**
    * lat/lon = kamerasted, radius (m), celle (m), høyder = Float32Array (N×N, rad 0 = nord) i absolutt høyde (m o.h.),
-   * hindringer = [{t: "skog"|"bygg", h, p: [[ø, n], …]}]
+   * hindringer = [{t: "skog"|"bygg"|"vann"|"myr", h, p: [[ø, n], …]}] (vann og myr er flater på bakken, ikke hindringer)
    */
   constructor({ lat, lon, radius, celle, høyder, hindringer = [], kilde = {} }) {
     this.lat = lat; this.lon = lon; this.radius = radius; this.celle = celle;
@@ -39,10 +41,12 @@ export class Terrengmodell {
     this.høyder = høyder;
     this.osm = hindringer;      // fra OpenStreetMap (lagres med modellen)
     this.egne = [];             // bygg brukeren har lagt inn under Kalibrer ③ (lagres for seg)
-    this.hindringer = hindringer;
+    this.hindringer = hindringer.filter((q) => !ER_FLATE[q.t]);
+    this.flater = hindringer.filter((q) => ER_FLATE[q.t]); // vann og myr: bestemmer nedslagene
     this.kilde = kilde;
     this.retning = 0;
     this.kos = 1; this.sin = 0;
+    this.kø = 0; this.kn = 0;   // kamerastedet i forhold til modellens sentrum (ENU, m)
     this.h0 = this.absHøyde(0, 0);
     this.bygIndeks();
   }
@@ -53,9 +57,16 @@ export class Terrengmodell {
    */
   settEgne(liste) {
     this.egne = liste.map((q) => ({ ...q, egen: true }));
-    this.hindringer = [...this.osm, ...this.egne];
+    this.hindringer = [...this.osm.filter((q) => !ER_FLATE[q.t]), ...this.egne];
     this._skisse = null;
     this.bygIndeks();
+  }
+
+  /** Kamerastedet kan ligge litt utenfor sentrum (posisjonen er justert etter at terrenget ble lastet ned). */
+  settKamera(lat, lon) {
+    this.kø = (lon - this.lon) * M_PER_GRAD * Math.cos(this.lat * RAD);
+    this.kn = (lat - this.lat) * M_PER_GRAD;
+    this.h0 = this.absHøyde(this.kø, this.kn);
   }
 
   settRetning(grader) {
@@ -74,8 +85,8 @@ export class Terrengmodell {
   }
 
   /** Lokale meter (x = side, z = framover) -> ENU. */
-  tilENU(x, z) { return [x * this.kos + z * this.sin, -x * this.sin + z * this.kos]; }
-  fraENU(ø, n) { return [ø * this.kos - n * this.sin, ø * this.sin + n * this.kos]; }
+  tilENU(x, z) { return [x * this.kos + z * this.sin + this.kø, -x * this.sin + z * this.kos + this.kn]; }
+  fraENU(ø, n) { ø -= this.kø; n -= this.kn; return [ø * this.kos - n * this.sin, ø * this.sin + n * this.kos]; }
 
   /** Bakkens høyde (m) i lokale (x, z) over bakken ved kamerastedet. */
   høyde(x, z) {
@@ -103,19 +114,35 @@ export class Terrengmodell {
   /** Overflaten (bakke + hus/skog) i lokale (x, z). */
   overflate(x, z) { return this.høyde(x, z) + this.hindring(x, z); }
 
+  /** Vann eller myr (fra OpenStreetMap) i lokale (x, z): "vann" | "myr" | null. */
+  flateVed(x, z) {
+    if (!this.flater.length) return null;
+    const [ø, n] = this.tilENU(x, z);
+    for (const i of this.flatebøtter.get(this.bøtteNøkkel(ø, n)) ?? []) {
+      const q = this.flater[i];
+      if (ø >= q.min[0] && ø <= q.maks[0] && n >= q.min[1] && n <= q.maks[1] && punktIPolygon(ø, n, q.p)) return q.t;
+    }
+    return null;
+  }
+
   bøtteNøkkel(ø, n) { return Math.floor(ø / BUCKET) * 100000 + Math.floor(n / BUCKET); }
   bygIndeks() {
-    this.bøtter = new Map();
-    this.hindringer.forEach((q, i) => {
+    this.bøtter = this.indeks(this.hindringer);
+    this.flatebøtter = this.indeks(this.flater ?? []);
+  }
+  indeks(liste) {
+    const bøtter = new Map();
+    liste.forEach((q, i) => {
       q.min = [Infinity, Infinity]; q.maks = [-Infinity, -Infinity];
       for (const [ø, n] of q.p) { q.min[0] = Math.min(q.min[0], ø); q.min[1] = Math.min(q.min[1], n); q.maks[0] = Math.max(q.maks[0], ø); q.maks[1] = Math.max(q.maks[1], n); }
       for (let a = Math.floor(q.min[0] / BUCKET); a <= Math.floor(q.maks[0] / BUCKET); a++)
         for (let b = Math.floor(q.min[1] / BUCKET); b <= Math.floor(q.maks[1] / BUCKET); b++) {
           const k = a * 100000 + b;
-          if (!this.bøtter.has(k)) this.bøtter.set(k, []);
-          this.bøtter.get(k).push(i);
+          if (!bøtter.has(k)) bøtter.set(k, []);
+          bøtter.get(k).push(i);
         }
     });
+    return bøtter;
   }
 
   /**
@@ -134,10 +161,31 @@ export class Terrengmodell {
     return maks;
   }
 
+  /**
+   * Som silhuett(), men med punktet som danner horisonten: {a (rad), d (m), ø, n (ENU rundt modellens sentrum),
+   * h (m o.h.)}, eller null når horisonten er flat (ingenting over øyehøyde).
+   */
+  silhuettPunkt(θ, kamH, { medHindringer = false } = {}) {
+    const sx = Math.sin(θ), sz = Math.cos(θ);
+    let maks = 0, best = null;
+    for (let d = 15, steg = 8; d <= this.radius; d += steg, steg = Math.min(30, steg * 1.03)) {
+      const x = sx * d, z = sz * d;
+      const høyde = medHindringer ? this.overflate(x, z) : this.høyde(x, z);
+      const a = Math.atan2(høyde - kamH - d * d / (2 * R_JORD) * (1 - REFRAKSJON), d);
+      if (a > maks) { maks = a; best = { a, d, x, z }; }
+    }
+    if (!best) return null;
+    const [ø, n] = this.tilENU(best.x, best.z);
+    return { a: best.a, d: best.d, ø, n, h: this.absHøyde(ø, n) };
+  }
+
+  /** ENU-punkt (rundt modellens sentrum) -> lat/lon. */
+  tilLatLon(ø, n) { return { lat: this.lat + n / M_PER_GRAD, lon: this.lon + ø / (M_PER_GRAD * Math.cos(this.lat * RAD)) }; }
+
   /** Antall hus og skogflater (fra OpenStreetMap). */
   get antall() {
     let h = 0, s = 0;
-    for (const q of this.osm) q.t === "bygg" ? h++ : s++;
+    for (const q of this.osm) if (q.t === "bygg") h++; else if (q.t === "skog") s++;
     return { bygg: h, skog: s };
   }
 
@@ -171,6 +219,7 @@ export class Terrengmodell {
     }
     g.putImageData(bilde, 0, 0);
     const bane = (p) => { g.beginPath(); p.forEach(([ø, n], i) => { const x = ø / mpp + m, y = m - n / mpp; i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath(); };
+    for (const q of this.flater) { bane(q.p); g.fillStyle = q.t === "vann" ? "rgba(90,140,190,.75)" : "rgba(120,110,70,.45)"; g.fill(); }
     for (const q of this.hindringer) if (q.t === "skog") { bane(q.p); g.fillStyle = "rgba(40,95,45,.55)"; g.fill(); }
     for (const q of this.hindringer) if (q.t === "bygg") { bane(q.p); g.fillStyle = q.egen ? "#8c3b2e" : "#4a4a48"; g.fill(); g.strokeStyle = "#111"; g.lineWidth = 0.6; g.stroke(); }
     return (this._skisse = { lerret: c, meterPerPiksel: mpp, N: W });
@@ -193,11 +242,25 @@ export class Terrengmodell {
     for (let i = 0; i < H16.length; i++) høyder[i] = H16[i] / 10;
     return new Terrengmodell({ ...d, høyder });
   }
-  lagre(id) { try { localStorage.setItem(`${NØKKEL}.${id}`, JSON.stringify(this.tilJSON())); return true; } catch { return false; } }
-  static hent(id) {
-    try { return Terrengmodell.fraJSON(JSON.parse(localStorage.getItem(`${NØKKEL}.${id}`))); } catch { return null; }
+  // Lagres i IndexedDB (lager.js); eldre lagring i localStorage flyttes dit første gang den hentes.
+  async lagre(id) {
+    const ok = await lagreData(`${NØKKEL}.${id}`, this.tilJSON());
+    if (ok) try { localStorage.removeItem(`${NØKKEL}.${id}`); } catch {}
+    return ok;
   }
-  static slett(id) { try { localStorage.removeItem(`${NØKKEL}.${id}`); } catch {} }
+  static async hent(id) {
+    const k = `${NØKKEL}.${id}`;
+    const d = await hentData(k);
+    if (d) { try { return Terrengmodell.fraJSON(d); } catch { return null; } }
+    let gammel = null;
+    try { gammel = JSON.parse(localStorage.getItem(k)); } catch {}
+    if (!gammel) return null;
+    let m = null;
+    try { m = Terrengmodell.fraJSON(gammel); } catch { return null; }
+    if (m && await lagreData(k, gammel)) try { localStorage.removeItem(k); } catch {}
+    return m;
+  }
+  static slett(id) { slettData(`${NØKKEL}.${id}`); try { localStorage.removeItem(`${NØKKEL}.${id}`); } catch {} }
 }
 
 function punktIPolygon(x, y, p) {
@@ -221,7 +284,11 @@ function fraBase64(t) { const s = atob(t), b = new Uint8Array(s.length); for (le
  * Hent terrengdata rundt (lat, lon). framdrift(tekst) kalles underveis. Høyde er påkrevd; skog og bygninger er
  * valgfrie (mangler Overpass, får man bare høyde). Kaster feil bare hvis høydedata ikke kan hentes.
  */
-export async function hentTerreng(lat, lon, { radius = 3000, celle = 15, framdrift = () => {}, medHindringer = true } = {}) {
+/**
+ * fliser = [[ø0, n0, ø1, n1], …] (m rundt (lat, lon)): skog og bygninger hentes bare der. Uten fliser: innenfor
+ * HINDRING_RADIUS. medSkog/medBygg velger hva som hentes.
+ */
+export async function hentTerreng(lat, lon, { radius = 3000, celle = 15, framdrift = () => {}, medHindringer = true, medSkog = true, medBygg = true, fliser = null } = {}) {
   framdrift("Henter høydedata fra Kartverket …");
   let høyder = null, høydekilde = "kartverket";
   try { høyder = await hentHøyderKartverket(lat, lon, radius, celle); }
@@ -231,20 +298,26 @@ export async function hentTerreng(lat, lon, { radius = 3000, celle = 15, framdri
     høyder = await hentHøyder(lat, lon, radius, celle); høydekilde = "terrarium";
   }
   let hindringer = [], hindringerFeil = null;
-  if (medHindringer) {
-    framdrift("Henter skog og bygninger …");
-    try { hindringer = await hentHindringer(lat, lon, Math.min(radius, HINDRING_RADIUS), framdrift); }
+  const hva = { skog: medHindringer && medSkog, bygg: medHindringer && medBygg };
+  if (fliser && !fliser.length) hva.skog = hva.bygg = false;
+  if (hva.skog || hva.bygg) {
+    framdrift(hva.skog && hva.bygg ? "Henter skog og bygninger …" : hva.skog ? "Henter skog og vegetasjon …" : "Henter bygninger …");
+    try { hindringer = await hentHindringer(lat, lon, Math.min(radius, HINDRING_RADIUS), framdrift, { fliser, ...hva }); }
     catch (e) { hindringerFeil = String(e.message ?? e); }
   }
-  return new Terrengmodell({ lat, lon, radius, celle, høyder, hindringer, kilde: { hentet: Date.now(), høyde: høydekilde, hindringerFeil } });
+  return new Terrengmodell({ lat, lon, radius, celle, høyder, hindringer,
+    kilde: { hentet: Date.now(), høyde: høydekilde, hindringerFeil, fliser, skog: hva.skog, bygg: hva.bygg } });
 }
 
 /** Hent skog og bygninger på nytt til en modell som mangler dem (høydene beholdes). */
 export async function hentHindringerTil(modell, framdrift = () => {}) {
   framdrift("Henter skog og bygninger …");
-  const h = await hentHindringer(modell.lat, modell.lon, Math.min(modell.radius, HINDRING_RADIUS), framdrift);
+  const k = modell.kilde ?? {};
+  const h = await hentHindringer(modell.lat, modell.lon, Math.min(modell.radius, HINDRING_RADIUS), framdrift,
+    { fliser: k.fliser ?? null, skog: k.skog ?? true, bygg: k.bygg ?? true });
   const ny = new Terrengmodell({ lat: modell.lat, lon: modell.lon, radius: modell.radius, celle: modell.celle, høyder: modell.høyder,
     hindringer: h, kilde: { ...modell.kilde, hindringerFeil: null, hindringerHentet: Date.now() } });
+  ny.kø = modell.kø; ny.kn = modell.kn; ny.h0 = modell.h0;
   ny.settRetning(modell.retning);
   return ny;
 }
@@ -314,10 +387,15 @@ function lastBilde(url, ms = 20000) {
 }
 
 async function hentHøyder(lat, lon, radius, celle) {
-  const N = Math.round(2 * radius / celle) + 1, m = (N - 1) / 2, z = FLISE_ZOOM;
+  const N = Math.round(2 * radius / celle) + 1, m = (N - 1) / 2;
   const dLat = radius * 1.1 / M_PER_GRAD, dLon = radius * 1.1 / (M_PER_GRAD * Math.cos(lat * RAD));
-  const a = flisKoordinat(lat + dLat, lon - dLon, z), b = flisKoordinat(lat - dLat, lon + dLon, z);
-  const x0 = Math.floor(a.x), x1 = Math.floor(b.x), y0 = Math.floor(a.y), y1 = Math.floor(b.y);
+  // Store områder: grovere fliser så antallet holder seg nede
+  let z = FLISE_ZOOM, a, b, x0, x1, y0, y1;
+  for (;; z--) {
+    a = flisKoordinat(lat + dLat, lon - dLon, z); b = flisKoordinat(lat - dLat, lon + dLon, z);
+    x0 = Math.floor(a.x); x1 = Math.floor(b.x); y0 = Math.floor(a.y); y1 = Math.floor(b.y);
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) <= 36 || z <= 9) break;
+  }
   if ((x1 - x0 + 1) * (y1 - y0 + 1) > 36) throw new Error("For stort område");
   const W = (x1 - x0 + 1) * 256, H = (y1 - y0 + 1) * 256;
   const mosaikk = new Float32Array(W * H), tmp = document.createElement("canvas");
@@ -346,11 +424,26 @@ async function hentHøyder(lat, lon, radius, celle) {
   return ut;
 }
 
-async function hentHindringer(lat, lon, radius, framdrift = () => {}) {
-  const dLat = radius * 1.05 / M_PER_GRAD, dLon = radius * 1.05 / (M_PER_GRAD * Math.cos(lat * RAD));
-  const bb = `${lat - dLat},${lon - dLon},${lat + dLat},${lon + dLon}`;
-  const q = `[out:json][timeout:60];(way["building"](${bb});way["natural"="wood"](${bb});way["landuse"="forest"](${bb});` +
-    `relation["natural"="wood"](${bb});relation["landuse"="forest"](${bb}););out geom tags;`;
+async function hentHindringer(lat, lon, radius, framdrift = () => {}, { fliser = null, skog = true, bygg = true } = {}) {
+  const kosL = Math.cos(lat * RAD);
+  // Område: valgte fliser (hver for seg i spørringen), ellers en firkant rundt kamerastedet
+  const firkanter = fliser?.length ? fliser : [[-radius * 1.05, -radius * 1.05, radius * 1.05, radius * 1.05]];
+  const bbx = firkanter.map(([ø0, n0, ø1, n1]) =>
+    [lat + n0 / M_PER_GRAD, lon + ø0 / (M_PER_GRAD * kosL), lat + n1 / M_PER_GRAD, lon + ø1 / (M_PER_GRAD * kosL)].map((v) => v.toFixed(6)).join(","));
+  const deler = [];
+  for (const bb of bbx) {
+    if (bygg) deler.push(`way["building"](${bb});`);
+    if (skog) deler.push(`way["natural"="wood"](${bb});way["landuse"="forest"](${bb});way["natural"="scrub"](${bb});`
+      + `relation["natural"="wood"](${bb});relation["landuse"="forest"](${bb});`
+      + `way["natural"~"^(water|wetland)$"](${bb});relation["natural"~"^(water|wetland)$"](${bb});`);
+  }
+  const q = `[out:json][timeout:90];(${deler.join("")});out geom tags;`;
+  const iFliser = fliser?.length ? (p) => {
+    let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+    for (const [ø, n] of p) { a = Math.min(a, ø); b = Math.min(b, n); c = Math.max(c, ø); d = Math.max(d, n); }
+    return fliser.some(([ø0, n0, ø1, n1]) => a <= ø1 && c >= ø0 && b <= n1 && d >= n0);
+  } : null;
+  const rad = fliser?.length ? Math.max(...fliser.flat().map(Math.abs)) : radius;
   // Overpass-serverne er ofte fulle («at capacity») eller nede. Spør alle samtidig, bruk første gyldige svar
   // og avbryt resten. Svarer ingen, prøves det på nytt to ganger med litt pause.
   let siste = null;
@@ -360,13 +453,17 @@ async function hentHindringer(lat, lon, radius, framdrift = () => {}) {
     const t = setTimeout(() => kontroller.forEach((c) => c.abort()), 75000);
     try {
       const data = await Promise.any(OVERPASS.map(async (url, i) => {
-        const svar = await fetch(`${url}?data=${encodeURIComponent(q)}`, { signal: kontroller[i].signal });
+        // Lange spørringer (mange fliser) sendes som POST
+        const svar = q.length > 1500
+          ? await fetch(url, { method: "POST", body: new URLSearchParams({ data: q }), signal: kontroller[i].signal })
+          : await fetch(`${url}?data=${encodeURIComponent(q)}`, { signal: kontroller[i].signal });
         if (!svar.ok) throw new Error(`Overpass ${svar.status}`);
         const d = await svar.json(); // feilsider kommer som HTML/XML og feiler her
         if (!Array.isArray(d?.elements) || /runtime error/i.test(d?.remark ?? "")) throw new Error("Overpass: ugyldig svar");
         return d;
       }));
-      return tilHindringer(data, lat, lon, radius);
+      const ut = tilHindringer(data, lat, lon, rad);
+      return iFliser ? ut.filter((h) => iFliser(h.p)) : ut;
     } catch (e) {
       siste = e instanceof AggregateError ? e.errors.at(-1) : e;
     } finally { clearTimeout(t); kontroller.forEach((c) => c.abort()); }
@@ -390,20 +487,23 @@ function tilHindringer(data, lat, lon, radius) {
   };
   const tall = (v) => { const n = parseFloat(String(v ?? "").replace(",", ".")); return Number.isFinite(n) ? n : null; };
   for (const e of data.elements ?? []) {
-    const tg = e.tags ?? {}, bygg = !!tg.building;
-    const h = bygg ? (tall(tg.height) ?? (tall(tg["building:levels"]) != null ? tall(tg["building:levels"]) * 3 + 1 : 7)) : (tall(tg.height) ?? 15);
-    if (e.type === "way" && e.geometry) lagre(bygg ? "bygg" : "skog", h, ring(e.geometry));
+    const tg = e.tags ?? {}, bygg = !!tg.building, kratt = tg.natural === "scrub";
+    const flate = !bygg && (tg.natural === "water" ? "vann" : tg.natural === "wetland" ? "myr" : null);
+    const t = bygg ? "bygg" : flate ?? "skog";
+    const h = flate ? 0 : bygg ? (tall(tg.height) ?? (tall(tg["building:levels"]) != null ? tall(tg["building:levels"]) * 3 + 1 : 7)) : (tall(tg.height) ?? (kratt ? 3 : 15));
+    if (e.type === "way" && e.geometry) lagre(t, h, ring(e.geometry));
     else if (e.type === "relation") {
       for (const mem of e.members ?? []) if (mem.role === "outer" && mem.geometry) {
         const p = ring(mem.geometry);
         // Delte ytterringer er ikke sluttet – hopp over, de gir en feil flate
         const f = mem.geometry[0], l = mem.geometry.at(-1);
-        if (p && Math.abs(f.lat - l.lat) < 1e-7 && Math.abs(f.lon - l.lon) < 1e-7) lagre("skog", h, p);
+        if (p && Math.abs(f.lat - l.lat) < 1e-7 && Math.abs(f.lon - l.lon) < 1e-7) lagre(t, h, p);
       }
     }
   }
   // Begrens størrelsen på lagringen
   let punkter = ut.reduce((s, q) => s + q.p.length, 0);
-  if (punkter > 40000) { ut.sort((a, b) => (a.t === "bygg" ? 0 : 1) - (b.t === "bygg" ? 0 : 1)); while (punkter > 40000) punkter -= ut.pop().p.length; }
+  const rang = { bygg: 0, skog: 1, vann: 2, myr: 3 };
+  if (punkter > 40000) { ut.sort((a, b) => rang[a.t] - rang[b.t]); while (punkter > 40000) punkter -= ut.pop().p.length; }
   return ut;
 }
