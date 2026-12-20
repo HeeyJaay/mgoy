@@ -45,6 +45,7 @@ I Øv starter **🥽 VR** VR-modus. Uten VR-briller heter knappen **🥽 360°**
 | `js/ballistikk.js` | Kulebane for 7,62 mm (luftmotstand + tyngde), elevasjonsløser |
 | `js/vapen.js` | Salver, sporlys (hvert 3. skudd), rikosjetter, MG-pipe og munningsflamme; kuler stopper i dekning og vegger |
 | `js/nedslag.js` | Nedslag regnet fra kulebanen: innfallsvinkel og retning styrer sprutet, materialer (gress, jord, grus, snø, vann, myr, tre, mur, betong, metall, glass, busker/trær …), farge fra bildet, fuktighet (tørt/normalt/vått), korn og klumper som spretter, dråpesøyler, blader og flis, støv med vind, gnister, varige skademerker i vegger |
+| `js/figur.js` | 3D-fiender: laster en rigget modell (.glb med skjelett og animasjoner), velger animasjon etter tilstanden og tegner med WebGL2 inn i scenen; gevær i hendene |
 | `js/partikler.js` | Tegner nedslagenes partikler med WebGL (støvskyer som flipbøker med lys og skygge, laget i appen; streker, blader, dråper, gnister) og kopierer dem inn i scenen; 2D som reserve |
 | `js/lager.js` | Lager i IndexedDB for store data: terrengdata og malte masker (localStorage rommer bare ca. 5 MB) |
 | `js/kjennetegn.js` | Kalibrer ⑧: linjer (trelinje/vei i bilde og kart), bygg (hjørner i kartet, fot og topp i bildet) og dekning/vegetasjon (omriss i bildet med materiale og innsyn) |
@@ -64,6 +65,8 @@ I Øv starter **🥽 VR** VR-modus. Uten VR-briller heter knappen **🥽 360°**
 | `data/scenarioer/*.json` | Øvelser som hendelseskjeder |
 | `tools/serve.mjs` | Lokal utviklingsserver (+ API for forbedringsforslag, `--https` for Quest/nettbrett) |
 | `vendor/leaflet/` | Leaflet 1.9.4 (BSD-2-lisens), lastes først når kartet åpnes |
+| `tools/mixamo-til-glb.py` | Gjør Mixamo-filer (FBX) om til `assets/figurer/soldat.glb` med Blender (se «3D-fiender») |
+| `tools/lag-testfigur.mjs` | Lager en enkel testdukke med Mixamo-skjelett og alle animasjonene: `node tools/lag-testfigur.mjs` |
 | `tools/obj-til-modell.mjs` | Gjør om OBJ-modellene (MG42, M240B, M249) til `assets/modeller/…/*.json + *.bin`: `node tools/obj-til-modell.mjs alle` |
 | `assets/modeller/` | Våpenmodeller (kjøpt, med rettigheter): `mg42/` (brukes for MG3), `m240/`, `m249/`, `hk416/` (nr. 2, med rødpunktsikte fra `optikk/` og tekstur), `hk417/` (skarpskytter, med kikkert og demper), `cg/` (Carl Gustaf M2 og 84 mm-ammunisjon). `kilde/` har original-OBJ; for M240/M249 og HK416-teksturen (TGA) ligger kildene bare lokalt (for store for git) |
 
@@ -189,6 +192,46 @@ for å få dem med i et eldre oppsett). Dataene lagres per bilde i `localStorage
 - horisonten med topper i Kalibrer ⑥, høydeoverlayet i ⑦ og relieffet i skissen.
 
 Bare koordinatene til kamerastedet sendes til tjenestene, og først når du trykker på knappen. Skog regnes som 15 m høy og hus som 7 m hvis høyde mangler.
+
+### 3D-fiender
+
+Fiendene tegnes med den riggede modellen `assets/figurer/soldat.glb` (Mixamo-figur, 69 ledd, ca. 19 000 trekanter).
+Valget ligger under *Fiendefigurer* i Oppsett. Figurer som er lavere enn ca. 20 px på skjermen, tegnes fortsatt som
+silhuetter. Animasjonen følger tilstanden:
+
+| Tilstand | Klipp | Mixamo-animasjon |
+|---|---|---|
+| står | `sta` | idle (Pro Rifle Pack) |
+| løper (byks) | `lope` | Rifle Run – farten følger soldatens fart (klippet er laget for 4,1 m/s) |
+| kaster seg ned | `kaste` | Rifle Kneel To Prone – spilles ferdig før han ligger |
+| ligger / skyter liggende | `ligge` | Prone Idle (hodet ned når han er holdt nede) |
+| reiser seg | `reise` | Prone To Crouch Transition |
+| skyter knestående | `skyte_kne` | idle crouching aiming |
+| truffet | `falle`, `falle_kne`, `falle_ligg` | death from the front, death crouching headshot front, Prone Death – etter stillingen han var i |
+
+I sikteklippene dreies figuren så geværet, ikke hofta, peker mot oss. Geværet sitter fast i høyre hånd. Grepet
+måles i siktestillingen, der geværet går fra høyre til venstre hånd. Figuren projiseres med to skjermvektorer (én
+meter til høyre og én opp der soldaten står), så den passer også i panorama og med helning. Den blå
+SWAT-uniformen farges om til skogsmønster når modellen lastes (`UNIFORM` i `js/figur.js`).
+
+**Lage modellen på nytt fra Mixamo** (mixamo.com, gratis Adobe-konto):
+
+1. Last ned figuren som FBX → `kilder/mixamo/soldat.fbx`.
+2. Last ned animasjonene med samme figur som FBX, 30 fps, inn i samme mappe. *With* eller *Without Skin* spiller
+   ingen rolle, og *In Place* trengs ikke: skriptet gjør løkkene stillestående selv. Filene kan beholde
+   Mixamo-navnene. `KLIPP` øverst i skriptet sier hvilke filer som brukes til hvert klipp (første som finnes),
+   og `Navn@0.2-0.8` tar bare med en del av et klipp.
+3. Kjør Blender-skriptet. Det overfører animasjonene ledd for ledd, fjerner forflytningen i løkkene og lagrer
+   farten de var laget for. Det krymper også teksturene og reduserer meshen.
+
+   ```
+   "C:\Program Files\Blender Foundation\Blender 3.0\blender.exe" -b -P tools/mixamo-til-glb.py -- kilder/mixamo assets/figurer/soldat.glb
+   ```
+
+   Med `--alle` til slutt kommer hver FBX-fil i mappa med som et eget klipp, slik at du kan se gjennom dem.
+
+`kilder/` holdes utenfor git. Testdukken (`assets/figurer/testfigur.glb`, laget med `tools/lag-testfigur.mjs`)
+brukes bare når `soldat.glb` mangler og adressen har `?testfigur`.
 
 ### Nedslag
 

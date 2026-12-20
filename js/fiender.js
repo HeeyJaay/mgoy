@@ -7,8 +7,10 @@
 // u = side (m) og v = høyde (m) relativt til fotpunktet.
 import { posVed } from "./ballistikk.js";
 import { Kjøretøy } from "./kjoretoy.js";
+import { Figurer } from "./figur.js";
 
 const MIN_PX = 14;          // minste figurhøyde (px) i hjelpemodus («Forstørr fiender»)
+const FIGUR_3D_PX = 20;     // figurer høyere enn dette (px) tegnes med 3D-modellen når den er lastet
 const UNDERTRYKK_M = 10;    // nedslag nærmere enn dette får løpende soldater til å kaste seg ned
 // Undertrykking bygger seg opp: hvert nærtreff øker «trykket», som synker igjen med halveringstid TRYKK_HALVERING.
 // Høyt trykk = soldaten blir liggende med hodet nede, skyter ikke tilbake og venter lenge før han rykker fram.
@@ -216,6 +218,8 @@ export class Fiender {
     this.underlag = underlag; // (x, z) -> {r, g, b} bakkefargen der soldaten er
     this.dis = dis;           // () -> {r, g, b} fargen like over horisonten (luftperspektiv)
     this.forstørr = false;    // hjelpemodus: minst MIN_PX høye figurer
+    this.figurer = new Figurer(); // 3D-modellen (lastes av ui)
+    this.bruk3D = true;
     this.påTreff = påTreff ?? (() => {});
     this.soldater = [];
     this.kjøretøy = [];
@@ -421,6 +425,13 @@ export class Fiender {
       g.ellipse(fot.x + 0.25 * k, fot.y + 0.5 * flat * k, Math.max(0.8, (bredde + 0.3) * k), Math.max(0.4, (ligger ? 1.4 : 0.5) * flat * k), 0, 0, Math.PI * 2);
       g.fill();
 
+      // 3D-modellen når figuren er stor nok på skjermen
+      let mun3D = null, tegnet3D = false;
+      if (this.bruk3D && this.figurer.klar && 1.8 * k >= FIGUR_3D_PX && s.modus !== "skjult") {
+        const a = this.anker3D(v, s, fot, k / ekte, dis);
+        if (a) { mun3D = this.figurer.tegn(g, s, nå, a); tegnet3D = true; }
+      }
+
       const nakke = P("nakke"), hofte = P("hofte"), hode = P("hode");
       const hV = P("håndV"), hH = P("håndH");
       const ux = nakke[0] - hofte[0], uy = nakke[1] - hofte[1], ul = Math.hypot(ux, uy) || 1;
@@ -432,7 +443,9 @@ export class Fiender {
         return [mx + nx * 0.07 * k * sd, my + 0.06 * k]; // albuen litt ut og ned
       };
 
-      if (liten) {
+      if (tegnet3D) {
+        // tegnet over
+      } else if (liten) {
         // Silhuett: kropp, bein og hode som noen få flekker – nok til at bevegelse og form synes
         linje(hofte, P("fotV"), 0.2, F.mørk); linje(hofte, P("fotH"), 0.2, F.mørk);
         linje(nakke, hofte, 0.4, F.base);
@@ -497,7 +510,7 @@ export class Fiender {
       // Munningsflamme når han skyter – synes godt også på lang avstand
       if (s.blinkTil > nå) {
         const r = Math.max(2.5, 0.22 * k);
-        const [mx, my] = liten ? P("håndH") : [hH[0] + (hH[0] - hV[0]) * 0.55, hH[1] + (hH[1] - hV[1]) * 0.55];
+        const [mx, my] = mun3D ? [mun3D.x, mun3D.y] : liten ? P("håndH") : [hH[0] + (hH[0] - hV[0]) * 0.55, hH[1] + (hH[1] - hV[1]) * 0.55];
         g.save(); g.globalCompositeOperation = "lighter";
         const gr = g.createRadialGradient(mx, my, 0, mx, my, r);
         gr.addColorStop(0, "rgba(255,255,220,1)"); gr.addColorStop(0.4, "rgba(255,200,80,.9)"); gr.addColorStop(1, "rgba(255,90,0,0)");
@@ -506,6 +519,27 @@ export class Fiender {
       }
     }
     g.restore();
+  }
+
+  /**
+   * Ankeret for 3D-figuren: fotpunktet på skjermen og skjermvektorene for én meter til høyre og én meter opp der
+   * soldaten står (fra perspektivet, så det passer også i panorama og med helning), lys, kamuflasje og dis.
+   */
+  anker3D(v, s, fot, forstørr, dis) {
+    const { p, tilSkjerm } = v;
+    const y0 = p.grunnY(s.x, s.z), d = Math.hypot(s.x, s.z) || 1;
+    const inn = [s.x / d, s.z / d], rett = [inn[1], -inn[0]];
+    const P = (x, y, z) => { const q = p.punkt(x, y, z); return q && tilSkjerm(q.x, q.y); };
+    const o = P(s.x, y0, s.z), opp = P(s.x, y0 + 1, s.z), h = P(s.x + rett[0], y0, s.z + rett[1]);
+    if (!o || !opp || !h) return null;
+    const f = forstørr;
+    const L = [-0.5 * rett[0] - 0.35 * inn[0], 0.8, -0.5 * rett[1] - 0.35 * inn[1]], l = Math.hypot(...L);
+    const bakke = this.underlag?.(s.x, s.z) ?? { r: 95, g: 110, b: 60 };
+    return {
+      fot, akse: [(h.x - o.x) * f, (h.y - o.y) * f, (opp.x - o.x) * f, (opp.y - o.y) * f], rett, inn,
+      lys: L.map((x) => x / l), kamo: [bakke.r / 255, bakke.g / 255, bakke.b / 255], dis: [dis.r / 255, dis.g / 255, dis.b / 255],
+      luft: 1 - Math.exp(-s.avstand / 2200),
+    };
   }
 
   /**

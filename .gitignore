@@ -14,3 +14,6 @@ tools/sertifikat/
 
 # Barrett M82A1: kilde-OBJ (33 MB)
 assets/modeller/m82/kilde/
+
+# Mixamo-filer (FBX) – de konverterte .glb-filene ligger i assets/figurer/
+kilder/

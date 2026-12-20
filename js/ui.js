@@ -3555,6 +3555,32 @@ for (const [id, F] of Object.entries(FUKTIGHET)) {
   $("#fuktighet").append(b);
 }
 settFukt((() => { try { return localStorage.getItem(FUKT_NØKKEL); } catch { return null; } })());
+
+// Fiendefigurer: 3D-modell (assets/figurer/soldat.glb) eller de tegnede figurene
+const FIGUR_NØKKEL = "mgoy.figurer";
+const testfigur = /[?&]testfigur/.test(location.search) || (() => { try { return localStorage.getItem("mgoy.testfigur") === "1"; } catch { return false; } })();
+function visFigurvalg() {
+  const f = fiender.figurer, på = fiender.bruk3D;
+  velg("#figurvalg", på ? "3d" : "2d");
+  $("#figurinfo").textContent = !f.klar
+    ? "3D-modellen er ikke lagt inn ennå (assets/figurer/soldat.glb) – fiendene tegnes som før."
+    : på ? `3D: ${f.fil.split("/").pop().split("?")[0]} med ${f.klippnavn.length} animasjoner. Små figurer langt unna tegnes som silhuetter.`
+      : "Tegnede figurer (raskest).";
+}
+for (const [id, navn] of [["3d", "🧍 3D-modell"], ["2d", "Tegnet"]]) {
+  const b = knapp(navn, () => {
+    fiender.bruk3D = id === "3d";
+    try { localStorage.setItem(FIGUR_NØKKEL, id); } catch {}
+    visFigurvalg(); tegnPåNytt();
+  });
+  b.dataset.v = id;
+  $("#figurvalg").append(b);
+}
+fiender.bruk3D = (() => { try { return localStorage.getItem(FIGUR_NØKKEL); } catch { return null; } })() !== "2d";
+fiender.figurer.påKlar = () => { visFigurvalg(); tegnPåNytt(); };
+visFigurvalg();
+fiender.figurer.last(["assets/figurer/soldat.glb", ...(testfigur ? ["assets/figurer/testfigur.glb"] : [])])
+  .then((ok) => { if (!ok && fiender.figurer.feil && !/404/.test(fiender.figurer.feil.message)) console.warn("3D-figurer:", fiender.figurer.feil); visFigurvalg(); });
 forvarmPartikler();
 
 $("#logg-eksport").addEventListener("click", () => {
